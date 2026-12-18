@@ -22,3 +22,14 @@ class Message(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class ConversationReadState(models.Model):
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name="read_states")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="conversation_read_states")
+    last_read_message_id = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["conversation", "user"], name="unique_conversation_read_state"),
+        ]

@@ -1,13 +1,14 @@
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
+from django.db.models import Max
 from django.middleware.csrf import get_token
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Conversation, Message
+from .models import Conversation, ConversationReadState, Message
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
 
 
@@ -94,7 +95,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
         if conversation is None:
             conversation = Conversation.objects.create()
             conversation.members.add(request.user, other)
-        return Response(ConversationSerializer(conversation).data)
+        return Response(ConversationSerializer(conversation, context={"request": request}).data)
 
 
 class MessageViewSet(viewsets.ModelViewSet):
@@ -108,6 +109,22 @@ class MessageViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         conversation = Conversation.objects.get(id=self.kwargs["conversation_pk"], members=self.request.user)
         serializer.save(sender=self.request.user, conversation=conversation)
+
+    def mark_read(self, request, conversation_pk=None):
+        conversation = get_object_or_404(Conversation.objects.filter(members=request.user), pk=conversation_pk)
+        last_read_message_id = (
+            Message.objects.filter(conversation=conversation).aggregate(last_read_id=Max("id"))["last_read_id"] or 0
+        )
+        read_state, _ = ConversationReadState.objects.get_or_create(
+            conversation=conversation,
+            user=request.user,
+            defaults={"last_read_message_id": last_read_message_id},
+        )
+        ConversationReadState.objects.filter(
+            pk=read_state.pk,
+            last_read_message_id__lt=last_read_message_id,
+        ).update(last_read_message_id=last_read_message_id)
+        return Response(status=204)
 
 
 @api_view(["GET"])

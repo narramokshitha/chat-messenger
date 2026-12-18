@@ -1,9 +1,13 @@
 import json
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock
 
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
-from .models import Conversation
+from .consumers import ChatConsumer
+from .models import Conversation, Message
 
 
 @override_settings(CSRF_TRUSTED_ORIGINS=["https://frontend.example"])
@@ -56,3 +60,83 @@ class MessageApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["content"], "Hello")
         self.assertEqual(response.json()[0]["sender"]["id"], sender.id)
+
+
+class UnreadMessageApiTests(TestCase):
+    def test_unread_count_clears_after_member_marks_conversation_read(self):
+        sender = User.objects.create_user(username="alice", password="password")
+        recipient = User.objects.create_user(username="bob", password="password")
+        conversation = Conversation.objects.create()
+        conversation.members.add(sender, recipient)
+        Message.objects.create(conversation=conversation, sender=sender, content="Hello")
+        Message.objects.create(conversation=conversation, sender=recipient, content="Hi")
+
+        client = Client()
+        client.force_login(recipient)
+
+        response = client.get("/api/conversations/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["unread_count"], 1)
+
+        sender_client = Client()
+        sender_client.force_login(sender)
+        response = sender_client.get(f"/api/conversations/{conversation.id}/messages/")
+        sender_message = next(message for message in response.json() if message["sender"]["id"] == sender.id)
+        self.assertFalse(sender_message["is_read"])
+
+        response = client.post(
+            f"/api/conversations/{conversation.id}/messages/read/",
+            data=json.dumps({}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 204)
+
+        response = client.get("/api/conversations/")
+        self.assertEqual(response.json()[0]["unread_count"], 0)
+        response = sender_client.get(f"/api/conversations/{conversation.id}/messages/")
+        sender_message = next(message for message in response.json() if message["sender"]["id"] == sender.id)
+        self.assertTrue(sender_message["is_read"])
+
+    def test_non_member_cannot_mark_conversation_read(self):
+        sender = User.objects.create_user(username="alice", password="password")
+        recipient = User.objects.create_user(username="bob", password="password")
+        outsider = User.objects.create_user(username="eve", password="password")
+        conversation = Conversation.objects.create()
+        conversation.members.add(sender, recipient)
+
+        client = Client()
+        client.force_login(outsider)
+        response = client.post(
+            f"/api/conversations/{conversation.id}/messages/read/",
+            data=json.dumps({}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+
+class TypingConsumerTests(IsolatedAsyncioTestCase):
+    async def test_typing_events_are_broadcast_without_creating_a_message(self):
+        consumer = ChatConsumer()
+        consumer.scope = {"user": SimpleNamespace(id=7)}
+        consumer.room_group_name = "chat_3"
+        consumer.channel_layer = SimpleNamespace(group_send=AsyncMock())
+        consumer.create_message = AsyncMock()
+
+        await consumer.receive(json.dumps({"type": "typing"}))
+
+        consumer.channel_layer.group_send.assert_awaited_once_with(
+            "chat_3",
+            {"type": "chat.typing", "user_id": 7},
+        )
+        consumer.create_message.assert_not_awaited()
+
+    async def test_typing_event_is_sent_to_the_websocket(self):
+        consumer = ChatConsumer()
+        consumer.send = AsyncMock()
+
+        await consumer.chat_typing({"user_id": 7})
+
+        consumer.send.assert_awaited_once_with(
+            text_data=json.dumps({"type": "typing", "user_id": 7}),
+        )

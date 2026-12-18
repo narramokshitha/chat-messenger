@@ -21,10 +21,20 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def receive(self, text_data):
         data = json.loads(text_data)
+        if data.get("type") == "typing":
+            await self.channel_layer.group_send(
+                self.room_group_name,
+                {"type": "chat.typing", "user_id": self.scope["user"].id},
+            )
+            return
+
         content = data.get("content", "").strip()
         if content:
             message = await self.create_message(content)
             await self.channel_layer.group_send(self.room_group_name, {"type": "chat.message", "message": message})
+
+    async def chat_typing(self, event):
+        await self.send(text_data=json.dumps({"type": "typing", "user_id": event["user_id"]}))
 
     async def chat_message(self, event):
         await self.send(text_data=json.dumps(event["message"]))

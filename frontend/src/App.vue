@@ -22,12 +22,17 @@ const searchResult = ref(null)
 const searchError = ref('')
 const conversations = ref([])
 const activeConversation = ref(null)
+const mobileChatOpen = ref(false)
 const messages = ref([])
+const chatError = ref('')
+const otherUserTyping = ref(false)
 const messageText = ref('')
 const socket = ref(null)
 const messagesElement = ref(null)
 const openMenuId = ref(null)
 let refreshTimer = null
+let typingTimer = null
+let lastTypingSentAt = 0
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -94,6 +99,7 @@ async function logout() {
   await api('/api/auth/logout/', { method: 'POST' })
   closeSocket()
   user.value = null
+  mobileChatOpen.value = false
   conversations.value = []
   users.value = []
   searchQuery.value = ''
@@ -101,11 +107,21 @@ async function logout() {
   searchError.value = ''
   searchHistory.value = []
   activeConversation.value = null
+  chatError.value = ''
   clearInterval(refreshTimer)
 }
 
 async function loadWorkspace() {
   conversations.value = await api('/api/conversations/')
+  const active = conversations.value.find(conversation => conversation.id === activeConversation.value?.id)
+  if (active) {
+    const readStatus = new Map(active.messages.map(message => [message.id, message.is_read]))
+    messages.value = messages.value.map(message => (
+      message.sender.id === user.value.id && readStatus.has(message.id)
+        ? { ...message, is_read: readStatus.get(message.id) }
+        : message
+    ))
+  }
 }
 
 async function searchUser() {
@@ -143,13 +159,28 @@ async function startConversation(otherUser) {
 
 async function openConversation(conversation) {
   activeConversation.value = conversation
+  mobileChatOpen.value = true
+  chatError.value = ''
   await loadMessages(conversation.id)
   connectSocket(conversation.id)
 }
 
 async function loadMessages(id) {
   messages.value = await api(`/api/conversations/${id}/messages/`)
+  await markConversationRead(id)
   await scrollToBottom()
+}
+
+async function markConversationRead(conversationId) {
+  try {
+    await api(`/api/conversations/${conversationId}/messages/read/`, { method: 'POST' })
+    conversations.value = conversations.value.map(conversation =>
+      conversation.id === conversationId ? { ...conversation, unread_count: 0 } : conversation,
+    )
+    chatError.value = ''
+  } catch (error) {
+    chatError.value = `Couldn't update unread messages: ${error.message}`
+  }
 }
 
 async function refreshActiveMessages() {
@@ -159,6 +190,7 @@ async function refreshActiveMessages() {
   const latestMessages = await api(`/api/conversations/${conversationId}/messages/`)
   if (latestMessages.length !== messages.value.length || latestMessages.at(-1)?.id !== messages.value.at(-1)?.id) {
     messages.value = latestMessages
+    await markConversationRead(conversationId)
     await scrollToBottom()
   }
 }
@@ -168,9 +200,35 @@ function connectSocket(conversationId) {
   socket.value = new WebSocket(`${WS_URL}/ws/chat/${conversationId}/`)
   socket.value.onmessage = async (event) => {
     const message = JSON.parse(event.data)
+    if (message.type === 'typing') {
+      if (message.user_id !== user.value?.id) {
+        otherUserTyping.value = true
+        clearTimeout(typingTimer)
+        typingTimer = window.setTimeout(() => {
+          otherUserTyping.value = false
+          typingTimer = null
+        }, 1800)
+        await scrollToBottom()
+      }
+      return
+    }
+
     messages.value.push(message)
     await scrollToBottom()
+    await markConversationRead(message.conversation)
   }
+}
+
+function sendTypingIndicator() {
+  const now = Date.now()
+  if (
+    !messageText.value.trim()
+    || socket.value?.readyState !== WebSocket.OPEN
+    || now - lastTypingSentAt < 900
+  ) return
+
+  socket.value.send(JSON.stringify({ type: 'typing' }))
+  lastTypingSentAt = now
 }
 
 function closeSocket() {
@@ -178,6 +236,9 @@ function closeSocket() {
     socket.value.close()
     socket.value = null
   }
+  clearTimeout(typingTimer)
+  typingTimer = null
+  otherUserTyping.value = false
 }
 
 async function sendMessage() {
@@ -212,6 +273,9 @@ function conversationName(conversation) {
 
 const activeName = computed(() =>
   activeConversation.value ? conversationName(activeConversation.value) : 'Select a conversation',
+)
+const lastOutgoingMessageId = computed(() =>
+  messages.value.filter(message => message.sender.id === user.value?.id).at(-1)?.id,
 )
 
 watch(activeConversation, (conversation) => {
@@ -248,6 +312,7 @@ async function deleteConversation(conversation) {
   if (activeConversation.value?.id === conversation.id) {
     closeSocket()
     activeConversation.value = null
+    mobileChatOpen.value = false
     messages.value = []
   }
 
@@ -295,7 +360,7 @@ function rememberSearch(person) {
       </form>
     </section>
 
-    <section v-else class="chat-shell">
+    <section v-else class="chat-shell" :class="{ 'mobile-chat-open': mobileChatOpen }">
       <aside class="sidebar">
         <header class="sidebar-header">
           <div><span class="brand-mark small">C</span><strong>Chat Messenger</strong></div>
@@ -344,7 +409,14 @@ function rememberSearch(person) {
               <span class="avatar">{{ conversationName(conversation).slice(0, 1).toUpperCase() }}</span>
               <span class="conversation-copy">
                 <strong>{{ conversationName(conversation) }}</strong>
-                <small>{{ conversation.messages.at(-1)?.content || 'Start a conversation' }}</small>
+                <span class="conversation-preview">
+                  <small>{{ conversation.messages.at(-1)?.content || 'Start a conversation' }}</small>
+                  <span
+                    v-if="conversation.unread_count"
+                    class="unread-badge"
+                    :aria-label="`${conversation.unread_count} unread messages`"
+                  >{{ conversation.unread_count > 99 ? '99+' : conversation.unread_count }}</span>
+                </span>
               </span>
             </button>
 
@@ -363,11 +435,13 @@ function rememberSearch(person) {
 
       <section class="chat-panel">
         <header class="chat-header">
+          <button class="mobile-back-button" aria-label="Back to chats" @click="mobileChatOpen = false">←</button>
           <div class="avatar">{{ activeName.slice(0, 1).toUpperCase() }}</div>
           <div><strong>{{ activeName }}</strong><small>Direct message</small></div>
         </header>
 
         <div ref="messagesElement" class="messages">
+          <p v-if="chatError" class="chat-error" role="alert">{{ chatError }}</p>
           <div v-if="!activeConversation" class="empty-state">
             <div class="brand-mark">C</div>
             <h2>Welcome to Chat Messenger</h2>
@@ -383,12 +457,25 @@ function rememberSearch(person) {
             <div class="message-bubble">
               <small v-if="message.sender.id !== user.id">{{ message.sender.username }}</small>
               <p>{{ message.content }}</p>
+              <small v-if="message.id === lastOutgoingMessageId" class="message-status">
+                {{ message.is_read ? 'Seen' : 'Sent' }}
+              </small>
             </div>
+          </div>
+          <div
+            v-if="otherUserTyping"
+            class="typing-row"
+            role="status"
+            :aria-label="`${activeName} is typing`"
+          >
+            <span class="typing-bubble" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </span>
           </div>
         </div>
 
         <form v-if="activeConversation" class="composer" @submit.prevent="sendMessage">
-          <input v-model="messageText" placeholder="Write a message" autocomplete="off" />
+          <input v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator" />
           <button type="submit" aria-label="Send message">➤</button>
         </form>
       </section>

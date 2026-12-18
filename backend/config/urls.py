@@ -30,5 +30,6 @@ urlpatterns = [
     path("api/conversations/", views.ConversationViewSet.as_view({"get": "list", "post": "create"})),
     path("api/conversations/direct/", views.ConversationViewSet.as_view({"post": "direct"})),
     path("api/conversations/<int:pk>/", views.ConversationViewSet.as_view({"get": "retrieve", "delete": "destroy"})),
+    path("api/conversations/<int:conversation_pk>/messages/read/", views.MessageViewSet.as_view({"post": "mark_read"})),
     path("api/conversations/<int:conversation_pk>/messages/", views.MessageViewSet.as_view({"get": "list", "post": "create"})),
 ]

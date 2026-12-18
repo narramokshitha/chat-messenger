@@ -3,6 +3,7 @@ builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"
 
 [deploy]
+preDeployCommand = ["python manage.py migrate"]
 startCommand = "daphne -b 0.0.0.0 -p $PORT config.asgi:application"
 healthcheckPath = "/api/auth/csrf/"
 healthcheckTimeout = 100
