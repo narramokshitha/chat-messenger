@@ -198,6 +198,9 @@ async function refreshActiveMessages() {
 function connectSocket(conversationId) {
   closeSocket()
   socket.value = new WebSocket(`${WS_URL}/ws/chat/${conversationId}/`)
+  socket.value.onopen = () => {
+    if (messageText.value.trim()) sendTypingIndicator(messageText.value)
+  }
   socket.value.onmessage = async (event) => {
     const message = JSON.parse(event.data)
     if (message.type === 'typing') {
@@ -219,10 +222,10 @@ function connectSocket(conversationId) {
   }
 }
 
-function sendTypingIndicator() {
+function sendTypingIndicator(text) {
   const now = Date.now()
   if (
-    !messageText.value.trim()
+    !text.trim()
     || socket.value?.readyState !== WebSocket.OPEN
     || now - lastTypingSentAt < 900
   ) return
@@ -238,6 +241,7 @@ function closeSocket() {
   }
   clearTimeout(typingTimer)
   typingTimer = null
+  lastTypingSentAt = 0
   otherUserTyping.value = false
 }
 
@@ -475,7 +479,7 @@ function rememberSearch(person) {
         </div>
 
         <form v-if="activeConversation" class="composer" @submit.prevent="sendMessage">
-          <input v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator" />
+          <input v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator($event.target.value)" />
           <button type="submit" aria-label="Send message">➤</button>
         </form>
       </section>
