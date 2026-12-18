@@ -1,4 +1,4 @@
-# ChatHub
+# Chat Messenger
 
 A full-stack real-time chat MVP built with Django REST Framework, Django Channels, SQLite, Vue 3, and Vite.
 

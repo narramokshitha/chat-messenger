@@ -152,6 +152,17 @@ async function loadMessages(id) {
   await scrollToBottom()
 }
 
+async function refreshActiveMessages() {
+  const conversationId = activeConversation.value?.id
+  if (!conversationId || socket.value?.readyState === WebSocket.OPEN) return
+
+  const latestMessages = await api(`/api/conversations/${conversationId}/messages/`)
+  if (latestMessages.length !== messages.value.length || latestMessages.at(-1)?.id !== messages.value.at(-1)?.id) {
+    messages.value = latestMessages
+    await scrollToBottom()
+  }
+}
+
 function connectSocket(conversationId) {
   closeSocket()
   socket.value = new WebSocket(`${WS_URL}/ws/chat/${conversationId}/`)
@@ -204,7 +215,7 @@ const activeName = computed(() =>
 )
 
 watch(activeConversation, (conversation) => {
-  if (conversation) document.title = `${conversationName(conversation)} — ChatHub`
+  if (conversation) document.title = `${conversationName(conversation)} — Chat Messenger`
 })
 
 onBeforeUnmount(() => {
@@ -217,6 +228,7 @@ async function refreshWorkspace() {
   if (!user.value) return
   try {
     await loadWorkspace()
+    await refreshActiveMessages()
   } catch {
     // Keep the current view if the backend is temporarily unavailable.
   }
@@ -267,7 +279,7 @@ function rememberSearch(person) {
   <main class="app-shell">
     <section v-if="!user" class="auth-card">
       <div class="brand-mark">C</div>
-      <h1>ChatHub</h1>
+      <h1>Chat Messenger</h1>
       <p class="auth-subtitle">Sign in and start a conversation.</p>
 
       <div class="auth-tabs">
@@ -286,7 +298,7 @@ function rememberSearch(person) {
     <section v-else class="chat-shell">
       <aside class="sidebar">
         <header class="sidebar-header">
-          <div><span class="brand-mark small">C</span><strong>ChatHub</strong></div>
+          <div><span class="brand-mark small">C</span><strong>Chat Messenger</strong></div>
           <button class="icon-button" title="Sign out" @click="logout">↪</button>
         </header>
 
@@ -358,8 +370,8 @@ function rememberSearch(person) {
         <div ref="messagesElement" class="messages">
           <div v-if="!activeConversation" class="empty-state">
             <div class="brand-mark">C</div>
-            <h2>Welcome to ChatHub</h2>
-            <p>Choose someone from the people list to begin.</p>
+            <h2>Welcome to Chat Messenger</h2>
+            <p>Search for someone by username to start a conversation.</p>
           </div>
 
           <div

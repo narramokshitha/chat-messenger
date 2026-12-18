@@ -12,7 +12,7 @@ class MessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Message
         fields = ["id", "conversation", "sender", "content", "created_at"]
-        read_only_fields = ["id", "sender", "created_at"]
+        read_only_fields = ["id", "conversation", "sender", "created_at"]
 
 class ConversationSerializer(serializers.ModelSerializer):
     members = UserSerializer(many=True, read_only=True)
