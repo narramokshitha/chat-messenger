@@ -1,8 +1,15 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
-const API = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`
-const WS_URL = import.meta.env.VITE_WS_URL || `ws://${window.location.hostname}:8000`
+const RAILWAY_API_URL = "https://accurate-harmony-production-56114fa0.up.railway.app"
+const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
+
+const API = import.meta.env.VITE_API_URL || (
+  window.location.protocol === "https:" ? RAILWAY_API_URL : `http://${window.location.hostname}:8000`
+)
+const WS_URL = import.meta.env.VITE_WS_URL || (
+  window.location.protocol === "https:" ? RAILWAY_WS_URL : `ws://${window.location.hostname}:8000`
+)
 const user = ref(null)
 const authMode = ref('login')
 const username = ref('')
