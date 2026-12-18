@@ -10,6 +10,24 @@ const API = import.meta.env.VITE_API_URL || (
 const WS_URL = import.meta.env.VITE_WS_URL || (
   window.location.protocol === "https:" ? RAILWAY_WS_URL : `ws://${window.location.hostname}:8000`
 )
+const visualViewport = window.visualViewport
+
+function updateVisualViewport() {
+  document.documentElement.style.setProperty(
+    '--visual-viewport-height',
+    `${visualViewport?.height ?? window.innerHeight}px`,
+  )
+  document.documentElement.style.setProperty(
+    '--visual-viewport-offset-top',
+    `${visualViewport?.offsetTop ?? 0}px`,
+  )
+}
+
+updateVisualViewport()
+window.addEventListener('resize', updateVisualViewport)
+visualViewport?.addEventListener('resize', updateVisualViewport)
+visualViewport?.addEventListener('scroll', updateVisualViewport)
+
 const user = ref(null)
 const csrfToken = ref('')
 const authMode = ref('login')
@@ -289,6 +307,9 @@ watch(activeConversation, (conversation) => {
 onBeforeUnmount(() => {
   closeSocket()
   clearInterval(refreshTimer)
+  window.removeEventListener('resize', updateVisualViewport)
+  visualViewport?.removeEventListener('resize', updateVisualViewport)
+  visualViewport?.removeEventListener('scroll', updateVisualViewport)
 })
 bootstrap()
 
