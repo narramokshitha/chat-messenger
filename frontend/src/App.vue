@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
-const CHAT_HOST = window.location.hostname
-const API = `http://${CHAT_HOST}:8000`
+const API = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`
+const WS_URL = import.meta.env.VITE_WS_URL || `ws://${window.location.hostname}:8000`
 const user = ref(null)
 const authMode = ref('login')
 const username = ref('')
@@ -136,7 +136,7 @@ async function loadMessages(id) {
 
 function connectSocket(conversationId) {
   closeSocket()
-  socket.value = new WebSocket(`ws://${CHAT_HOST}:8000/ws/chat/${conversationId}/`)
+  socket.value = new WebSocket(`${WS_URL}/ws/chat/${conversationId}/`)
   socket.value.onmessage = async (event) => {
     const message = JSON.parse(event.data)
     messages.value.push(message)

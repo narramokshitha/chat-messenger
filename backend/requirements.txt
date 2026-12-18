@@ -4,13 +4,6 @@ django-cors-headers>=4.7
 channels>=4.2
 daphne>=4.1
 channels-redis>=4.2
-Django>=5.2,<6
-djangorestframework>=3.16
-django-cors-headers>=4.7
-channels>=4.2
-daphne>=4.1
-channels-redis>=4.2
-gunicorn
-psycopg[binary]
-dj-database-url
-whitenoise
+psycopg[binary]>=3.2
+dj-database-url>=3.0
+whitenoise>=6.9
