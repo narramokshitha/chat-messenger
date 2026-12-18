@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
 
+from django.contrib import admin
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
@@ -140,3 +141,15 @@ class TypingConsumerTests(IsolatedAsyncioTestCase):
         consumer.send.assert_awaited_once_with(
             text_data=json.dumps({"type": "typing", "user_id": 7}),
         )
+
+
+class ChatAdminTests(TestCase):
+    def test_superuser_can_manage_users_but_cannot_browse_chat_content(self):
+        admin_user = User.objects.create_superuser(username="admin", password="admin-password")
+        client = Client()
+        client.force_login(admin_user)
+
+        response = client.get("/admin/auth/user/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(Conversation, admin.site._registry)
+        self.assertNotIn(Message, admin.site._registry)
