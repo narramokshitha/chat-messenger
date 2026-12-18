@@ -11,6 +11,7 @@ const WS_URL = import.meta.env.VITE_WS_URL || (
   window.location.protocol === "https:" ? RAILWAY_WS_URL : `ws://${window.location.hostname}:8000`
 )
 const user = ref(null)
+const csrfToken = ref('')
 const authMode = ref('login')
 const username = ref('')
 const password = ref('')
@@ -39,7 +40,7 @@ async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) }
   const method = options.method || 'GET'
   if (method !== 'GET') {
-    headers['X-CSRFToken'] = getCookie('csrftoken')
+    headers['X-CSRFToken'] = csrfToken.value || getCookie('csrftoken')
   }
 
   const response = await fetch(`${API}${path}`, {
@@ -53,8 +54,13 @@ async function api(path, options = {}) {
   return data
 }
 
+async function refreshCsrfToken() {
+  const data = await api('/api/auth/csrf/')
+  csrfToken.value = data.csrfToken
+}
+
 async function bootstrap() {
-  await fetch(`${API}/api/auth/csrf/`, { credentials: 'include' })
+  await refreshCsrfToken()
   try {
     user.value = await api('/api/auth/me/')
     await loadWorkspace()
@@ -73,6 +79,7 @@ async function submitAuth() {
       method: 'POST',
       body: JSON.stringify({ username: username.value, password: password.value }),
     })
+    await refreshCsrfToken()
     username.value = ''
     password.value = ''
     await loadWorkspace()
@@ -119,15 +126,19 @@ async function searchUser() {
 }
 
 async function startConversation(otherUser) {
-  const conversation = await api('/api/conversations/direct/', {
-    method: 'POST',
-    body: JSON.stringify({ user_id: otherUser.id }),
-  })
-  searchQuery.value = ''
-  searchResult.value = null
   searchError.value = ''
-  await openConversation(conversation)
-  await loadWorkspace()
+  try {
+    const conversation = await api('/api/conversations/direct/', {
+      method: 'POST',
+      body: JSON.stringify({ user_id: otherUser.id }),
+    })
+    searchQuery.value = ''
+    searchResult.value = null
+    await openConversation(conversation)
+    await loadWorkspace()
+  } catch (error) {
+    searchError.value = error.message
+  }
 }
 
 async function openConversation(conversation) {

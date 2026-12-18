@@ -14,8 +14,7 @@ from .serializers import ConversationSerializer, MessageSerializer, UserSerializ
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def csrf(request):
-    get_token(request)
-    return Response({"detail": "CSRF cookie set."})
+    return Response({"detail": "CSRF cookie set.", "csrfToken": get_token(request)})
 
 
 @api_view(["POST"])
