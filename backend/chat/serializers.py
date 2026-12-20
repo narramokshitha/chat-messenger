@@ -12,7 +12,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = ["id", "username", "first_name", "last_name", "display_name", "avatar_updated_at"]
 
     def get_display_name(self, obj):
-        return obj.first_name.strip() or obj.username
+        return obj.username
 
     def get_avatar_updated_at(self, obj):
         cache = self.context.setdefault("_avatar_updated_at_cache", {})

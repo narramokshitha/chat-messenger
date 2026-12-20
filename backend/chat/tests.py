@@ -301,22 +301,65 @@ class MessageFeatureApiTests(TestCase):
         response = self.bob_client.get("/api/messages/search/?q=Searchable")
         self.assertEqual([message["id"] for message in response.json()], [match.id])
 
-    def test_profile_update_returns_display_name(self):
+    def test_profile_update_renames_username(self):
         response = self.alice_client.patch(
             "/api/auth/profile/",
-            data=json.dumps({"display_name": "Alice Example"}),
+            data=json.dumps({"username": "alice-new"}),
             content_type="application/json",
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["display_name"], "Alice Example")
-        self.assertEqual(self.alice_client.get("/api/auth/me/").json()["display_name"], "Alice Example")
+        self.assertEqual(response.json()["username"], "alice-new")
+        self.assertEqual(response.json()["display_name"], "alice-new")
+        self.assertEqual(self.alice_client.get("/api/auth/me/").json()["username"], "alice-new")
+        self.assertEqual(User.objects.get(pk=self.alice.pk).first_name, "")
+
+        renamed_client = Client()
+        login_response = renamed_client.post(
+            "/api/auth/login/",
+            data=json.dumps({"username": "alice-new", "password": "password"}),
+            content_type="application/json",
+        )
+        self.assertEqual(login_response.status_code, 200)
+        old_username_response = Client().post(
+            "/api/auth/login/",
+            data=json.dumps({"username": "alice", "password": "password"}),
+            content_type="application/json",
+        )
+        self.assertEqual(old_username_response.status_code, 400)
+
+    def test_profile_update_rejects_username_already_in_use(self):
+        response = self.alice_client.patch(
+            "/api/auth/profile/",
+            data=json.dumps({"username": "bob"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Username is already taken.")
+
+    def test_user_search_is_case_insensitive(self):
+        response = self.alice_client.get("/api/users/search/?username=BOB")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["username"], "bob")
+        self.assertEqual(response.json()["display_name"], "bob")
+
+    def test_registration_rejects_username_that_only_differs_by_case(self):
+        response = Client().post(
+            "/api/auth/register/",
+            data=json.dumps({"username": "BOB", "password": "another-password"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Username is already taken.")
 
     def test_profile_update_can_change_password_without_ending_current_session(self):
         response = self.alice_client.patch(
             "/api/auth/profile/",
             data=json.dumps({
-                "display_name": "Alice Example",
+                "username": "alice-new",
                 "current_password": "password",
                 "new_password": "A-strong-new-password-7",
                 "confirm_password": "A-strong-new-password-7",
@@ -333,7 +376,7 @@ class MessageFeatureApiTests(TestCase):
         response = self.alice_client.patch(
             "/api/auth/profile/",
             data=json.dumps({
-                "display_name": "Alice",
+                "username": "alice-new",
                 "current_password": "incorrect",
                 "new_password": "A-strong-new-password-7",
                 "confirm_password": "A-strong-new-password-7",
@@ -350,7 +393,7 @@ class MessageFeatureApiTests(TestCase):
         response = self.alice_client.patch(
             "/api/auth/profile/",
             data=json.dumps({
-                "display_name": "Alice",
+                "username": "alice-new",
                 "current_password": "password",
                 "new_password": "A-strong-new-password-7",
                 "confirm_password": "A-different-password-8",

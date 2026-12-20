@@ -72,7 +72,7 @@ const chatTheme = ref("classic")
 const emojiPickerOpen = ref(false)
 const composerInput = ref(null)
 const profileDialogOpen = ref(false)
-const profileName = ref('')
+const profileUsername = ref('')
 const profileError = ref('')
 const avatarFile = ref(null)
 const avatarPreviewUrl = ref('')
@@ -264,7 +264,7 @@ async function openSearchResult(message) {
 }
 
 function openProfileDialog() {
-  profileName.value = displayName(user.value)
+  profileUsername.value = user.value.username
   profileError.value = ''
   clearAvatarSelection()
   currentPassword.value = ''
@@ -374,7 +374,7 @@ async function saveProfile() {
   }
 
   try {
-    const profileUpdate = { display_name: profileName.value }
+    const profileUpdate = { username: profileUsername.value }
     if (changingPassword) {
       Object.assign(profileUpdate, {
         current_password: currentPassword.value,
@@ -706,7 +706,7 @@ function conversationName(conversation) {
 }
 
 function displayName(person) {
-  return person?.display_name || person?.first_name?.trim() || person?.username || 'User'
+  return person?.username || 'User'
 }
 
 function conversationLabel(conversationId) {
@@ -1286,10 +1286,10 @@ function clearSearchHistory() {
     <div v-if="profileDialogOpen" class="modal-backdrop" @click.self="closeProfileDialog">
       <form class="modal-card profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-dialog-title" @submit.prevent="saveProfile">
         <h2 id="profile-dialog-title">Your profile</h2>
-        <p>Your display name is shown to people you chat with.</p>
+        <p>Your username is used to sign in and find you.</p>
         <label class="modal-label">
-          Display name
-          <input v-model="profileName" maxlength="150" autocomplete="name" required />
+          Username
+          <input v-model="profileUsername" maxlength="150" autocomplete="username" autocapitalize="none" spellcheck="false" required />
         </label>
         <div class="profile-avatar-editor">
           <span class="avatar">

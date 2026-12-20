@@ -58,7 +58,7 @@ def register(request):
     password = request.data.get("password", "")
     if not username or not password:
         return Response({"detail": "Username and password are required."}, status=400)
-    if User.objects.filter(username=username).exists():
+    if User.objects.filter(username__iexact=username).exists():
         return Response({"detail": "Username is already taken."}, status=400)
     user = User.objects.create_user(username=username, password=password)
     login(request, user)
@@ -91,19 +91,27 @@ def me(request):
 @api_view(["PATCH"])
 @permission_classes([IsAuthenticated])
 def update_profile(request):
-    display_name = request.data.get("display_name")
-    if not isinstance(display_name, str) or not display_name.strip():
-        return Response({"detail": "Display name is required."}, status=400)
-    display_name = display_name.strip()
-    if len(display_name) > 150:
-        return Response({"detail": "Display name must be 150 characters or fewer."}, status=400)
+    username = request.data.get("username")
+    if not isinstance(username, str) or not username.strip():
+        return Response({"detail": "Username is required."}, status=400)
+    username = username.strip()
+    if len(username) > 150:
+        return Response({"detail": "Username must be 150 characters or fewer."}, status=400)
+    try:
+        User._meta.get_field("username").run_validators(username)
+    except DjangoValidationError as error:
+        return Response({"detail": " ".join(error.messages)}, status=400)
 
     password_fields = ("current_password", "new_password", "confirm_password")
     password_values = [request.data.get(field, "") for field in password_fields]
     password_changed = any(password_values)
     user = request.user
-    update_fields = ["first_name"]
-    user.first_name = display_name
+    if User.objects.filter(username__iexact=username).exclude(pk=user.pk).exists():
+        return Response({"detail": "Username is already taken."}, status=400)
+
+    update_fields = ["username", "first_name"]
+    user.username = username
+    user.first_name = ""
 
     if password_changed:
         current_password, new_password, confirm_password = password_values
@@ -395,9 +403,9 @@ def search_user(request):
     if not username:
         return Response({"detail": "Enter a username."}, status=400)
 
-    try:
-        person = User.objects.exclude(id=request.user.id).get(username=username)
-    except User.DoesNotExist:
+    matches = User.objects.exclude(id=request.user.id).filter(username__iexact=username).order_by("pk")
+    person = matches.filter(username=username).first() or matches.first()
+    if person is None:
         return Response({"detail": "Username not found."}, status=404)
 
     return Response(UserSerializer(person).data)
