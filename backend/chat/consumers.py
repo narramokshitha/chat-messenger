@@ -1,7 +1,9 @@
 import json
+from datetime import timedelta
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
-from .models import AudioAttachment, Conversation, Message, UserAvatar
+from django.utils import timezone
+from .models import AudioAttachment, CallSession, Conversation, Message, UserAvatar
 from .push_notifications import send_call_notifications, send_message_notifications
 
 
@@ -49,6 +51,19 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     "detail": "Invalid call ID.",
                 }))
                 return
+            if call_type == "call_offer":
+                await database_sync_to_async(self.create_call_session)(
+                    call_id,
+                    kind,
+                    data.get("sdp"),
+                )
+            elif call_type == "call_answer":
+                await database_sync_to_async(self.update_call_session_answer)(
+                    call_id,
+                    data.get("sdp"),
+                )
+            elif call_type in {"call_end", "call_busy"}:
+                await database_sync_to_async(self.end_call_session)(call_id)
             await self.channel_layer.group_send(
                 self.room_group_name,
                 {
@@ -121,6 +136,42 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if call["sender_id"] == self.scope["user"].id:
             return
         await self.send(text_data=json.dumps(call))
+
+    @database_sync_to_async
+    def create_call_session(self, call_id, call_kind, offer_sdp):
+        conversation = Conversation.objects.get(id=self.conversation_id)
+        CallSession.objects.filter(
+            conversation=conversation,
+            status="ringing",
+        ).exclude(caller=self.scope["user"]).update(status="ended")
+        CallSession.objects.filter(
+            conversation=conversation,
+            caller=self.scope["user"],
+            status="ringing",
+        ).update(status="ended")
+        return CallSession.objects.update_or_create(
+            call_id=call_id,
+            defaults={
+                "conversation": conversation,
+                "caller": self.scope["user"],
+                "call_kind": call_kind,
+                "offer_sdp": offer_sdp,
+                "answer_sdp": None,
+                "status": "ringing",
+                "expires_at": timezone.now() + timedelta(seconds=60),
+            },
+        )[0]
+
+    @database_sync_to_async
+    def update_call_session_answer(self, call_id, answer_sdp):
+        CallSession.objects.filter(call_id=call_id).update(
+            answer_sdp=answer_sdp,
+            status="connected",
+        )
+
+    @database_sync_to_async
+    def end_call_session(self, call_id):
+        CallSession.objects.filter(call_id=call_id).update(status="ended")
 
     @database_sync_to_async
     def is_member(self):

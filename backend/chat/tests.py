@@ -843,6 +843,7 @@ class TypingConsumerTests(IsolatedAsyncioTestCase):
         consumer.conversation_id = 3
         consumer.room_group_name = "chat_3"
         consumer.channel_layer = SimpleNamespace(group_send=AsyncMock())
+        consumer.create_call_session = lambda *args: None
 
         await consumer.receive(json.dumps({
             "type": "call_offer",
@@ -860,6 +861,7 @@ class TypingConsumerTests(IsolatedAsyncioTestCase):
         consumer.room_group_name = "chat_3"
         consumer.channel_layer = SimpleNamespace(group_send=AsyncMock())
         consumer.send = AsyncMock()
+        consumer.create_call_session = lambda *args: None
 
         await consumer.receive(json.dumps({
             "type": "call_offer",
