@@ -135,6 +135,8 @@ let pendingCallOffer = null
 let activeCallId = null
 let activeCallConversationId = null
 const callSocketConnections = new Map()
+const callSocketReconnectTimers = new Map()
+let activeSocketReconnectTimer = null
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -231,6 +233,7 @@ async function enablePushNotifications() {
   }
   pushNotificationsEnabled.value = true
   try {
+    pushNotificationsStatus.value = 'Sending test notification…'
     const testResult = await api('/api/push/status/', { method: 'POST' })
     pushNotificationsStatus.value = testResult.delivered > 0
       ? 'Test notification sent.'
@@ -919,11 +922,23 @@ async function refreshActiveMessages() {
 
 function connectSocket(conversationId) {
   closeSocket()
-  socket.value = new WebSocket(`${WS_URL}/ws/chat/${conversationId}/`)
-  socket.value.onopen = () => {
+  const activeSocket = new WebSocket(`${WS_URL}/ws/chat/${conversationId}/`)
+  socket.value = activeSocket
+  activeSocket.onopen = () => {
     if (messageText.value.trim()) sendTypingIndicator(messageText.value)
   }
-  socket.value.onmessage = async (event) => {
+  activeSocket.onclose = () => {
+    if (socket.value !== activeSocket || !user.value) return
+    socket.value = null
+    if (activeSocketReconnectTimer) clearTimeout(activeSocketReconnectTimer)
+    activeSocketReconnectTimer = window.setTimeout(() => {
+      activeSocketReconnectTimer = null
+      if (activeConversation.value?.id === conversationId) {
+        connectSocket(conversationId)
+      }
+    }, 1500)
+  }
+  activeSocket.onmessage = async (event) => {
     const message = JSON.parse(event.data)
     if ([
       'call_offer',
@@ -1000,6 +1015,10 @@ function sendTypingIndicator(text) {
 }
 
 function closeSocket() {
+  if (activeSocketReconnectTimer) {
+    clearTimeout(activeSocketReconnectTimer)
+    activeSocketReconnectTimer = null
+  }
   if (socket.value) {
     socket.value.close()
     socket.value = null
@@ -1013,6 +1032,8 @@ function closeSocket() {
 function closeCallSockets() {
   callSocketConnections.forEach(connection => connection.close())
   callSocketConnections.clear()
+  callSocketReconnectTimers.forEach(timer => clearTimeout(timer))
+  callSocketReconnectTimers.clear()
 }
 
 function connectCallSockets() {
@@ -1037,6 +1058,13 @@ function connectCallSockets() {
     callSocket.onclose = () => {
       if (callSocketConnections.get(conversation.id) === callSocket) {
         callSocketConnections.delete(conversation.id)
+      }
+      if (user.value && !callSocketReconnectTimers.has(conversation.id)) {
+        const timer = window.setTimeout(() => {
+          callSocketReconnectTimers.delete(conversation.id)
+          connectCallSockets()
+        }, 1500)
+        callSocketReconnectTimers.set(conversation.id, timer)
       }
     }
     callSocket.onmessage = async event => {
