@@ -750,6 +750,23 @@ class UnreadMessageApiTests(TestCase):
 
 
 class TypingConsumerTests(IsolatedAsyncioTestCase):
+    @patch("chat.consumers.send_call_notifications")
+    async def test_call_offer_triggers_push_notification(self, mock_notify):
+        consumer = ChatConsumer()
+        consumer.scope = {"user": SimpleNamespace(id=7, username="alice")}
+        consumer.conversation_id = 3
+        consumer.room_group_name = "chat_3"
+        consumer.channel_layer = SimpleNamespace(group_send=AsyncMock())
+
+        await consumer.receive(json.dumps({
+            "type": "call_offer",
+            "call_id": "call-123",
+            "call_kind": "video",
+            "sdp": {"type": "offer", "sdp": "offer-data"},
+        }))
+
+        mock_notify.assert_called_once_with(3, 7, "video")
+
     async def test_call_signals_are_relayed_to_other_members_only(self):
         consumer = ChatConsumer()
         consumer.scope = {"user": SimpleNamespace(id=7, username="alice")}

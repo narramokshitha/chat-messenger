@@ -2,7 +2,7 @@ import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 from .models import AudioAttachment, Conversation, Message, UserAvatar
-from .push_notifications import send_message_notifications
+from .push_notifications import send_call_notifications, send_message_notifications
 
 
 def avatar_updated_at(user):
@@ -66,6 +66,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     },
                 },
             )
+            if call_type == "call_offer":
+                await database_sync_to_async(send_call_notifications)(
+                    self.conversation_id,
+                    self.scope["user"].id,
+                    kind,
+                )
             return
 
         if data.get("type") == "typing":

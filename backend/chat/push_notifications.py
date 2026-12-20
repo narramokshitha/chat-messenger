@@ -11,6 +11,29 @@ from .models import PushSubscription
 logger = logging.getLogger(__name__)
 
 
+def send_call_notifications(conversation_id, sender_id, call_kind):
+    if not settings.VAPID_PUBLIC_KEY or not settings.VAPID_PRIVATE_KEY:
+        return
+
+    sender_name = User.objects.filter(pk=sender_id).values_list("username", flat=True).first()
+    if sender_name is None:
+        return
+
+    payload = json.dumps({
+        "title": f"Incoming {call_kind} call",
+        "body": f"{sender_name} is calling",
+        "tag": f"call-{conversation_id}",
+        "url": f"/?conversation={conversation_id}",
+    })
+    subscriptions = (
+        PushSubscription.objects
+        .filter(user__conversations__id=conversation_id)
+        .exclude(user_id=sender_id)
+        .distinct()
+    )
+    send_payload_to_subscriptions(subscriptions, payload)
+
+
 def send_message_notifications(conversation_id, sender_id, content):
     if not settings.VAPID_PUBLIC_KEY or not settings.VAPID_PRIVATE_KEY:
         return
@@ -34,6 +57,12 @@ def send_message_notifications(conversation_id, sender_id, content):
         .exclude(user_id=sender_id)
         .distinct()
     )
+    send_payload_to_subscriptions(subscriptions, payload)
+
+
+def send_payload_to_subscriptions(subscriptions, payload):
+    if not settings.VAPID_PUBLIC_KEY or not settings.VAPID_PRIVATE_KEY:
+        return
 
     for subscription in subscriptions:
         try:

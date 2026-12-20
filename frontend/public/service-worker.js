@@ -7,9 +7,6 @@ self.addEventListener('push', event => {
   }
 
   event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    if (windows.some(client => client.visibilityState === 'visible')) return
-
     await self.registration.showNotification(payload.title || 'Chat Messenger', {
       body: payload.body || 'You have a new message.',
       icon: '/favicon.svg',

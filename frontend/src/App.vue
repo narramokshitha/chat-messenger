@@ -132,6 +132,8 @@ let localMediaStream = null
 let remoteMediaStream = null
 let pendingCallOffer = null
 let activeCallId = null
+let activeCallConversationId = null
+const callSocketConnections = new Map()
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -311,6 +313,7 @@ async function logout() {
   cancelAudioRecording()
   await api('/api/auth/logout/', { method: 'POST' })
   closeSocket()
+  closeCallSockets()
   closeProfileDialog()
   user.value = null
   mobileChatOpen.value = false
@@ -341,6 +344,7 @@ async function logout() {
 
 async function loadWorkspace() {
   conversations.value = sortConversationsByRecentActivity(await api('/api/conversations/'))
+  connectCallSockets()
   const active = conversations.value.find(conversation => conversation.id === activeConversation.value?.id)
   if (active) {
     const readStatus = new Map(active.messages.map(message => [message.id, message.is_read]))
@@ -635,6 +639,7 @@ async function startConversation(otherUser) {
 
 async function openConversation(conversation) {
   activeConversation.value = conversation
+  connectCallSockets()
   mobileChatOpen.value = true
   chatError.value = ''
   activePresence.value = null
@@ -645,8 +650,14 @@ async function openConversation(conversation) {
 }
 
 function sendCallSignal(payload) {
-  if (socket.value?.readyState === WebSocket.OPEN) {
+  const conversationId = activeCallConversationId
+  const callSocket = conversationId
+    ? callSocketConnections.get(conversationId)
+    : null
+  if (conversationId === activeConversation.value?.id && socket.value?.readyState === WebSocket.OPEN) {
     socket.value.send(JSON.stringify(payload))
+  } else if (callSocket?.readyState === WebSocket.OPEN) {
+    callSocket.send(JSON.stringify(payload))
   }
 }
 
@@ -701,6 +712,7 @@ function addLocalTracks(connection) {
 async function startCall(kind) {
   if (!activeConversation.value || callState.value) return
   try {
+    activeCallConversationId = activeConversation.value.id
     callType.value = kind
     callMuted.value = false
     callCameraOff.value = false
@@ -764,6 +776,7 @@ async function handleCallSignal(call) {
       return
     }
     activeCallId = call.call_id
+    activeCallConversationId = call.conversation_id
     callType.value = call.call_kind
     callState.value = 'incoming'
     pendingCallOffer = call
@@ -801,6 +814,7 @@ function endCall(reason = 'ended', notifyPeer = true) {
   remoteMediaStream = null
   pendingCallOffer = null
   activeCallId = null
+  activeCallConversationId = null
   callMuted.value = false
   callCameraOff.value = false
   callState.value = null
@@ -985,6 +999,56 @@ function closeSocket() {
   typingTimer = null
   lastTypingSentAt = 0
   otherUserTyping.value = false
+}
+
+function closeCallSockets() {
+  callSocketConnections.forEach(connection => connection.close())
+  callSocketConnections.clear()
+}
+
+function connectCallSockets() {
+  const availableConversationIds = new Set(conversations.value.map(conversation => conversation.id))
+  callSocketConnections.forEach((connection, conversationId) => {
+    if (
+      !availableConversationIds.has(conversationId)
+      || conversationId === activeConversation.value?.id
+    ) {
+      connection.close()
+      callSocketConnections.delete(conversationId)
+    }
+  })
+
+  conversations.value.forEach(conversation => {
+    if (conversation.id === activeConversation.value?.id) return
+    if (callSocketConnections.has(conversation.id)) return
+
+    const callSocket = new WebSocket(`${WS_URL}/ws/chat/${conversation.id}/`)
+    callSocket.onmessage = async event => {
+      const message = JSON.parse(event.data)
+      if ([
+        'call_offer',
+        'call_answer',
+        'call_ice',
+        'call_end',
+        'call_busy',
+        'call_error',
+      ].includes(message.type)) {
+        if (message.type === 'call_error') {
+          chatError.value = message.detail
+        } else {
+          await handleCallSignal(message)
+        }
+      }
+    }
+    callSocketConnections.set(conversation.id, callSocket)
+  })
+
+  callSocketConnections.forEach((connection, conversationId) => {
+    if (conversationId === activeConversation.value?.id) {
+      connection.close()
+      callSocketConnections.delete(conversationId)
+    }
+  })
 }
 
 function replaceMessage(updatedMessage) {
@@ -1499,6 +1563,7 @@ onBeforeUnmount(() => {
   cancelAudioRecording()
   clearTimeout(userSearchTimer)
   closeSocket()
+  closeCallSockets()
   clearInterval(refreshTimer)
   clearInterval(presenceTimer)
   window.removeEventListener('resize', updateVisualViewport)
