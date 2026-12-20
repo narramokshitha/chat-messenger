@@ -7,10 +7,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.conversation_id = self.scope["url_route"]["kwargs"]["conversation_id"]
         self.room_group_name = f"chat_{self.conversation_id}"
-        ticket_conversation_id = self.scope.get("websocket_ticket_conversation_id")
-        if ticket_conversation_id is not None and ticket_conversation_id != int(self.conversation_id):
-            await self.close()
-            return
         if not self.scope["user"].is_authenticated:
             await self.close()
             return

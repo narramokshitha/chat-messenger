@@ -2,72 +2,13 @@ import json
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
-from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth.models import User
-from django.core import signing
 from django.test import Client, TestCase, override_settings
 
 from .consumers import ChatConsumer
 from .models import Conversation, Message
-from .websocket_auth import WebSocketTicketAuthMiddleware
-
-
-class WebSocketTicketTests(TestCase):
-    def test_authenticated_user_can_request_a_websocket_ticket(self):
-        user = User.objects.create_user(username="alice", password="password")
-        conversation = Conversation.objects.create()
-        conversation.members.add(user)
-        client = Client()
-        client.force_login(user)
-
-        response = client.post(f"/api/auth/ws-ticket/?conversation_id={conversation.id}")
-
-        self.assertEqual(response.status_code, 200)
-        payload = signing.loads(response.json()["ticket"], salt="chat.websocket", max_age=60)
-        self.assertEqual(payload["user_id"], user.id)
-        self.assertEqual(payload["conversation_id"], conversation.id)
-
-
-class WebSocketTicketMiddlewareTests(IsolatedAsyncioTestCase):
-    async def test_valid_ticket_sets_websocket_user(self):
-        authenticated_user = SimpleNamespace(id=1)
-        ticket = signing.dumps(
-            {"user_id": authenticated_user.id, "conversation_id": 2},
-            salt="chat.websocket",
-        )
-        observed_scopes = []
-
-        async def app(scope, receive, send):
-            observed_scopes.append(scope)
-
-        middleware = WebSocketTicketAuthMiddleware(app)
-        with patch(
-            "chat.websocket_auth.get_user",
-            new=AsyncMock(return_value=authenticated_user),
-        ):
-            await middleware(
-                {"query_string": f"ticket={ticket}".encode()},
-                AsyncMock(),
-                AsyncMock(),
-            )
-
-        self.assertIs(observed_scopes[0]["user"], authenticated_user)
-        self.assertEqual(observed_scopes[0]["websocket_ticket_conversation_id"], 2)
-
-    async def test_websocket_ticket_cannot_be_used_for_another_conversation(self):
-        consumer = ChatConsumer()
-        consumer.scope = {
-            "url_route": {"kwargs": {"conversation_id": "3"}},
-            "websocket_ticket_conversation_id": 2,
-            "user": SimpleNamespace(is_authenticated=True),
-        }
-        consumer.close = AsyncMock()
-
-        await consumer.connect()
-
-        consumer.close.assert_awaited_once()
 
 
 @override_settings(CSRF_TRUSTED_ORIGINS=["https://frontend.example"])

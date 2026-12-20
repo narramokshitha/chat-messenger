@@ -1,6 +1,5 @@
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.core import signing
 from django.db.models import Max
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
@@ -17,25 +16,6 @@ from .serializers import ConversationSerializer, MessageSerializer, UserSerializ
 @permission_classes([AllowAny])
 def csrf(request):
     return Response({"detail": "CSRF cookie set.", "csrfToken": get_token(request)})
-
-
-@api_view(["POST"])
-def websocket_ticket(request):
-    try:
-        conversation_id = int(request.query_params["conversation_id"])
-    except (KeyError, TypeError, ValueError):
-        return Response({"detail": "Conversation not found."}, status=404)
-
-    if not Conversation.objects.filter(id=conversation_id, members=request.user).exists():
-        return Response({"detail": "Conversation not found."}, status=404)
-
-    ticket = signing.dumps(
-        {"user_id": request.user.id, "conversation_id": conversation_id},
-        salt="chat.websocket",
-    )
-    response = Response({"ticket": ticket})
-    response["Cache-Control"] = "no-store"
-    return response
 
 
 @api_view(["POST"])
