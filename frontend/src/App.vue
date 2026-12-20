@@ -103,6 +103,12 @@ const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const passwordChangeOpen = ref(false)
+const callState = ref(null)
+const callType = ref('voice')
+const callMuted = ref(false)
+const callCameraOff = ref(false)
+const localVideo = ref(null)
+const remoteVideo = ref(null)
 let composerSelectionStart = 0
 let composerSelectionEnd = 0
 let refreshTimer = null
@@ -121,6 +127,11 @@ let recordingConversationId = null
 let recordingReplyToId = null
 let discardAudioRecording = false
 let messageSwipe = null
+let callPeerConnection = null
+let localMediaStream = null
+let remoteMediaStream = null
+let pendingCallOffer = null
+let activeCallId = null
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -633,6 +644,200 @@ async function openConversation(conversation) {
   connectSocket(conversation.id)
 }
 
+function sendCallSignal(payload) {
+  if (socket.value?.readyState === WebSocket.OPEN) {
+    socket.value.send(JSON.stringify(payload))
+  }
+}
+
+function createCallPeerConnection() {
+  const connection = new RTCPeerConnection({
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  })
+  connection.onicecandidate = event => {
+    if (event.candidate && activeCallId) {
+      sendCallSignal({
+        type: 'call_ice',
+        call_id: activeCallId,
+        candidate: event.candidate.toJSON(),
+        call_kind: callType.value,
+      })
+    }
+  }
+  remoteMediaStream = new MediaStream()
+  connection.ontrack = event => {
+    event.streams[0]?.getTracks().forEach(track => remoteMediaStream.addTrack(track))
+    if (remoteVideo.value) remoteVideo.value.srcObject = remoteMediaStream
+  }
+  connection.onconnectionstatechange = () => {
+    if (['failed', 'disconnected', 'closed'].includes(connection.connectionState)) {
+      if (connection.connectionState === 'failed') endCall('connection_failed')
+    }
+  }
+  return connection
+}
+
+async function getCallMedia(kind) {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('Camera and microphone access is not supported by this browser.')
+  }
+  return navigator.mediaDevices.getUserMedia({
+    audio: true,
+    video: kind === 'video',
+  })
+}
+
+function attachLocalMedia(stream) {
+  localMediaStream = stream
+  nextTick(() => {
+    if (localVideo.value) localVideo.value.srcObject = stream
+  })
+}
+
+function addLocalTracks(connection) {
+  localMediaStream?.getTracks().forEach(track => connection.addTrack(track, localMediaStream))
+}
+
+async function startCall(kind) {
+  if (!activeConversation.value || callState.value) return
+  try {
+    callType.value = kind
+    callMuted.value = false
+    callCameraOff.value = false
+    activeCallId = crypto.randomUUID()
+    callState.value = 'outgoing'
+    const stream = await getCallMedia(kind)
+    attachLocalMedia(stream)
+    callPeerConnection = createCallPeerConnection()
+    addLocalTracks(callPeerConnection)
+    const offer = await callPeerConnection.createOffer()
+    await callPeerConnection.setLocalDescription(offer)
+    sendCallSignal({
+      type: 'call_offer',
+      call_id: activeCallId,
+      call_kind: kind,
+      sdp: callPeerConnection.localDescription,
+    })
+  } catch (error) {
+    endCall('failed')
+    chatError.value = `Couldn't start call: ${error.message}`
+  }
+}
+
+async function acceptCall() {
+  if (!pendingCallOffer) return
+  try {
+    const stream = await getCallMedia(pendingCallOffer.call_kind)
+    attachLocalMedia(stream)
+    callType.value = pendingCallOffer.call_kind
+    callMuted.value = false
+    callCameraOff.value = false
+    callState.value = 'connected'
+    activeCallId = pendingCallOffer.call_id
+    callPeerConnection = createCallPeerConnection()
+    addLocalTracks(callPeerConnection)
+    await callPeerConnection.setRemoteDescription(pendingCallOffer.sdp)
+    const answer = await callPeerConnection.createAnswer()
+    await callPeerConnection.setLocalDescription(answer)
+    sendCallSignal({
+      type: 'call_answer',
+      call_id: activeCallId,
+      call_kind: callType.value,
+      sdp: callPeerConnection.localDescription,
+    })
+  } catch (error) {
+    endCall('failed')
+    chatError.value = `Couldn't accept call: ${error.message}`
+  }
+}
+
+async function handleCallSignal(call) {
+  if (call.sender_id === user.value?.id) return
+  if (call.type === 'call_offer') {
+    if (callState.value) {
+      sendCallSignal({
+        type: 'call_busy',
+        call_id: call.call_id,
+        call_kind: call.call_kind,
+        reason: 'busy',
+      })
+      return
+    }
+    activeCallId = call.call_id
+    callType.value = call.call_kind
+    callState.value = 'incoming'
+    pendingCallOffer = call
+    return
+  }
+  if (call.call_id !== activeCallId) return
+  if (call.type === 'call_answer') {
+    if (!callPeerConnection) return
+    await callPeerConnection.setRemoteDescription(call.sdp)
+    callState.value = 'connected'
+  } else if (call.type === 'call_ice') {
+    if (callPeerConnection && call.candidate) {
+      await callPeerConnection.addIceCandidate(call.candidate)
+    }
+  } else if (call.type === 'call_busy') {
+    endCall('busy')
+  } else if (call.type === 'call_end') {
+    endCall(call.reason || 'ended', false)
+  }
+}
+
+function endCall(reason = 'ended', notifyPeer = true) {
+  if (notifyPeer && activeCallId && socket.value?.readyState === WebSocket.OPEN) {
+    sendCallSignal({
+      type: 'call_end',
+      call_id: activeCallId,
+      call_kind: callType.value,
+      reason,
+    })
+  }
+  callPeerConnection?.close()
+  callPeerConnection = null
+  localMediaStream?.getTracks().forEach(track => track.stop())
+  localMediaStream = null
+  remoteMediaStream = null
+  pendingCallOffer = null
+  activeCallId = null
+  callMuted.value = false
+  callCameraOff.value = false
+  callState.value = null
+  if (localVideo.value) localVideo.value.srcObject = null
+  if (remoteVideo.value) remoteVideo.value.srcObject = null
+  if (reason === 'busy') chatError.value = 'The other user is busy.'
+  if (reason === 'declined') chatError.value = 'Call declined.'
+  if (reason === 'connection_failed') chatError.value = 'Call connection failed.'
+}
+
+function toggleCallMute() {
+  callMuted.value = !callMuted.value
+  localMediaStream?.getAudioTracks().forEach(track => {
+    track.enabled = !callMuted.value
+  })
+}
+
+function toggleCallCamera() {
+  if (callType.value !== 'video') return
+  callCameraOff.value = !callCameraOff.value
+  localMediaStream?.getVideoTracks().forEach(track => {
+    track.enabled = !callCameraOff.value
+  })
+}
+
+function declineCall() {
+  if (activeCallId) {
+    sendCallSignal({
+      type: 'call_end',
+      call_id: activeCallId,
+      call_kind: callType.value,
+      reason: 'declined',
+    })
+  }
+  endCall('declined', false)
+}
+
 async function openNotificationConversation() {
   const conversationId = Number(new URLSearchParams(window.location.search).get('conversation'))
   if (!Number.isSafeInteger(conversationId) || conversationId < 1) return
@@ -697,6 +902,21 @@ function connectSocket(conversationId) {
   }
   socket.value.onmessage = async (event) => {
     const message = JSON.parse(event.data)
+    if ([
+      'call_offer',
+      'call_answer',
+      'call_ice',
+      'call_end',
+      'call_busy',
+      'call_error',
+    ].includes(message.type)) {
+      if (message.type === 'call_error') {
+        chatError.value = message.detail
+      } else {
+        await handleCallSignal(message)
+      }
+      return
+    }
     if (message.type === 'typing') {
       if (message.user_id !== user.value?.id) {
         otherUserTyping.value = true
@@ -1251,6 +1471,7 @@ const activePresenceLabel = computed(() => {
 })
 
 watch(activeConversation, (conversation) => {
+  if (callState.value) endCall('ended')
   if (recordingConversationId && conversation?.id !== recordingConversationId) {
     cancelAudioRecording()
   }
@@ -1274,6 +1495,7 @@ watch(activeConversation, (conversation) => {
 })
 
 onBeforeUnmount(() => {
+  endCall('ended')
   cancelAudioRecording()
   clearTimeout(userSearchTimer)
   closeSocket()
@@ -1617,6 +1839,32 @@ function clearSearchHistory() {
           </div>
           <div class="chat-header-actions">
             <button
+              v-if="activeConversation"
+              class="call-button"
+              type="button"
+              :disabled="Boolean(callState)"
+              aria-label="Start voice call"
+              title="Voice call"
+              @click="startCall('voice')"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6.6 2.8 10 6.2 7.8 8.4a15.2 15.2 0 0 0 7.8 7.8l2.2-2.2 3.4 3.4-2.1 2.1c-.6.6-1.5.8-2.3.5A22.1 22.1 0 0 1 4.1 7.3c-.3-.8-.1-1.7.5-2.3l2-2.2Z" />
+              </svg>
+            </button>
+            <button
+              v-if="activeConversation"
+              class="call-button"
+              type="button"
+              :disabled="Boolean(callState)"
+              aria-label="Start video call"
+              title="Video call"
+              @click="startCall('video')"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm16 4 4-3v12l-4-3V9Z" />
+              </svg>
+            </button>
+            <button
               class="theme-button"
               type="button"
               :title="`Chat theme: ${activeThemeLabel}`"
@@ -1823,6 +2071,49 @@ function clearSearchHistory() {
         </form>
       </section>
     </section>
+
+    <div v-if="callState" class="call-overlay" role="dialog" aria-modal="true" :aria-label="`${callType === 'video' ? 'Video' : 'Voice'} call`">
+      <video
+        v-if="callType === 'video'"
+        ref="remoteVideo"
+        class="call-video remote"
+        autoplay
+        playsinline
+      ></video>
+      <video
+        v-if="callType === 'video' && callState !== 'incoming'"
+        ref="localVideo"
+        class="call-video local"
+        autoplay
+        muted
+        playsinline
+      ></video>
+      <div class="call-card" :class="{ 'video-call': callType === 'video' }">
+        <div class="call-avatar">{{ avatarInitials(activeAvatarPerson) }}</div>
+        <h2>{{ activeName }}</h2>
+        <p v-if="callState === 'incoming'">Incoming {{ callType }} call</p>
+        <p v-else-if="callState === 'outgoing'">Calling…</p>
+        <p v-else>Connected</p>
+        <div v-if="callState === 'incoming'" class="call-actions incoming">
+          <button type="button" class="call-action decline" aria-label="Decline call" @click="declineCall">✕</button>
+          <button type="button" class="call-action accept" aria-label="Accept call" @click="acceptCall">✓</button>
+        </div>
+        <div v-else class="call-actions">
+          <button type="button" class="call-action" :class="{ active: callMuted }" :aria-label="callMuted ? 'Unmute microphone' : 'Mute microphone'" @click="toggleCallMute">
+            {{ callMuted ? 'Unmute' : 'Mute' }}
+          </button>
+          <button type="button" class="call-action decline" aria-label="End call" @click="endCall('ended')">End</button>
+          <button
+            v-if="callType === 'video'"
+            type="button"
+            class="call-action"
+            :class="{ active: callCameraOff }"
+            :aria-label="callCameraOff ? 'Turn camera on' : 'Turn camera off'"
+            @click="toggleCallCamera"
+          >{{ callCameraOff ? 'Camera on' : 'Camera off' }}</button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="profileDialogOpen" class="modal-backdrop" @click.self="closeProfileDialog">
       <form class="modal-card profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-dialog-title" @submit.prevent="saveProfile">

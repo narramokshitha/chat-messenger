@@ -244,6 +244,24 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .presence-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #a7b2b9; }
 .presence-dot.online { background: #3c9b70; box-shadow: 0 0 0 3px #e6f3eb; }
 .chat-header-actions { display: flex; flex: 0 0 auto; gap: 4px; }
+.call-button { width: 36px; height: 36px; display: grid; flex: 0 0 36px; place-items: center; border: 1px solid #e3e8eb; border-radius: 50%; padding: 8px; background: white; color: var(--chat-accent); }
+.call-button svg { width: 18px; height: 18px; fill: currentColor; }
+.call-button:hover:not(:disabled) { border-color: var(--chat-accent-soft); background: var(--chat-accent-soft); }
+.call-button:disabled { cursor: default; opacity: 0.55; }
+.call-overlay { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; overflow: hidden; background: rgba(20, 32, 40, 0.92); }
+.call-card { position: relative; z-index: 2; min-width: 280px; display: grid; justify-items: center; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 22px; padding: 30px 24px 22px; background: rgba(28, 45, 56, 0.92); color: white; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28); }
+.call-card.video-call { align-self: end; margin-bottom: 28px; min-width: 230px; border: 0; background: rgba(28, 45, 56, 0.78); backdrop-filter: blur(14px); }
+.call-avatar { width: 74px; height: 74px; display: grid; place-items: center; border: 3px solid rgba(255, 255, 255, 0.18); border-radius: 50%; background: #4a697b; font-size: 22px; font-weight: 800; }
+.call-card h2 { margin: 14px 0 4px; font-size: 18px; }
+.call-card p { margin: 0; color: rgba(255, 255, 255, 0.72); font-size: 12px; }
+.call-actions { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 24px; }
+.call-action { min-width: 58px; height: 58px; display: grid; place-items: center; border: 0; border-radius: 50%; padding: 8px; background: rgba(255, 255, 255, 0.15); color: white; font-size: 11px; font-weight: 700; }
+.call-action.accept { background: #3c9b70; }
+.call-action.decline { background: #d85c66; }
+.call-action.active { background: #d5a44a; }
+.call-actions.incoming { gap: 32px; }
+.call-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.call-video.local { inset: auto 16px 16px auto; width: 120px; height: 180px; border: 2px solid white; border-radius: 14px; object-fit: cover; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); }
 .theme-button {
   height: 36px;
   display: flex;

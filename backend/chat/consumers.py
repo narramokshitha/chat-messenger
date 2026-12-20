@@ -27,6 +27,47 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def receive(self, text_data):
         data = json.loads(text_data)
+        call_type = data.get("type")
+        if call_type in {
+            "call_offer",
+            "call_answer",
+            "call_ice",
+            "call_end",
+            "call_busy",
+        }:
+            kind = data.get("call_kind")
+            call_id = data.get("call_id")
+            if call_type == "call_offer" and kind not in {"voice", "video"}:
+                await self.send(text_data=json.dumps({
+                    "type": "call_error",
+                    "detail": "Invalid call type.",
+                }))
+                return
+            if not isinstance(call_id, str) or not call_id:
+                await self.send(text_data=json.dumps({
+                    "type": "call_error",
+                    "detail": "Invalid call ID.",
+                }))
+                return
+            await self.channel_layer.group_send(
+                self.room_group_name,
+                {
+                    "type": "chat.call",
+                    "call": {
+                        "type": call_type,
+                        "call_id": call_id,
+                        "call_kind": kind,
+                        "sender_id": self.scope["user"].id,
+                        "sender_name": self.scope["user"].username,
+                        "conversation_id": self.conversation_id,
+                        "sdp": data.get("sdp"),
+                        "candidate": data.get("candidate"),
+                        "reason": data.get("reason"),
+                    },
+                },
+            )
+            return
+
         if data.get("type") == "typing":
             await self.channel_layer.group_send(
                 self.room_group_name,
@@ -67,6 +108,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def chat_message_delete(self, event):
         await self.send(text_data=json.dumps({"type": "message_delete", "message_id": event["message_id"]}))
+
+    async def chat_call(self, event):
+        call = event["call"]
+        if call["sender_id"] == self.scope["user"].id:
+            return
+        await self.send(text_data=json.dumps(call))
 
     @database_sync_to_async
     def is_member(self):

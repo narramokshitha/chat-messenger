@@ -750,6 +750,33 @@ class UnreadMessageApiTests(TestCase):
 
 
 class TypingConsumerTests(IsolatedAsyncioTestCase):
+    async def test_call_signals_are_relayed_to_other_members_only(self):
+        consumer = ChatConsumer()
+        consumer.scope = {"user": SimpleNamespace(id=7, username="alice")}
+        consumer.conversation_id = 3
+        consumer.room_group_name = "chat_3"
+        consumer.channel_layer = SimpleNamespace(group_send=AsyncMock())
+        consumer.send = AsyncMock()
+
+        await consumer.receive(json.dumps({
+            "type": "call_offer",
+            "call_id": "call-123",
+            "call_kind": "video",
+            "sdp": {"type": "offer", "sdp": "offer-data"},
+        }))
+
+        consumer.channel_layer.group_send.assert_awaited_once()
+        event = consumer.channel_layer.group_send.await_args.args[1]
+        self.assertEqual(event["type"], "chat.call")
+        self.assertEqual(event["call"]["sender_id"], 7)
+        await consumer.chat_call({"call": {
+            "type": "call_offer",
+            "call_id": "call-123",
+            "call_kind": "video",
+            "sender_id": 8,
+        }})
+        consumer.send.assert_awaited_once()
+
     async def test_typing_events_are_broadcast_without_creating_a_message(self):
         consumer = ChatConsumer()
         consumer.scope = {"user": SimpleNamespace(id=7)}
