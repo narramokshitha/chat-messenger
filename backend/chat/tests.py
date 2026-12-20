@@ -154,6 +154,23 @@ class CallSessionApiTests(TestCase):
             404,
         )
 
+    def test_global_incoming_call_endpoint_does_not_require_active_conversation(self):
+        create_response = self.alice_client.post(
+            f"/api/calls/{self.conversation.id}/",
+            data=json.dumps({
+                "call_id": "call-global",
+                "call_kind": "voice",
+                "sdp": {"type": "offer", "sdp": "offer-data"},
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(create_response.status_code, 201)
+
+        poll_response = self.bob_client.get("/api/calls/incoming/")
+        self.assertEqual(poll_response.status_code, 200)
+        self.assertTrue(poll_response.json()["active"])
+        self.assertEqual(poll_response.json()["call_id"], "call-global")
+
     def test_answer_and_end_call_session(self):
         call = CallSession.objects.create(
             conversation=self.conversation,

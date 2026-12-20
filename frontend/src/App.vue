@@ -862,6 +862,23 @@ async function acceptCall() {
 
 async function pollCallSessions() {
   if (!user.value || callState.value) return
+  try {
+    const call = await api('/api/calls/incoming/')
+    if (call.active) {
+      await handleCallSignal({
+        type: 'call_offer',
+        call_id: call.call_id,
+        call_kind: call.call_kind,
+        sender_id: call.caller.id,
+        sender_name: call.caller.username,
+        conversation_id: call.conversation_id,
+        sdp: call.sdp,
+      })
+      return
+    }
+  } catch {
+    // Fall back to the per-conversation poll below.
+  }
   for (const conversation of conversations.value) {
     try {
       const call = await api(`/api/calls/${conversation.id}/`)

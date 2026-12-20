@@ -293,6 +293,35 @@ def push_subscriptions(request):
     return Response(status=201)
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def incoming_calls(request):
+    now = timezone.now()
+    CallSession.objects.filter(status="ringing", expires_at__lte=now).update(status="ended")
+    call = (
+        CallSession.objects.filter(
+            conversation__members=request.user,
+            status="ringing",
+            expires_at__gt=now,
+        )
+        .exclude(caller=request.user)
+        .select_related("conversation", "caller")
+        .order_by("-created_at")
+        .first()
+    )
+    if call is None:
+        return Response({"active": False})
+    return Response({
+        "active": True,
+        "call_id": call.call_id,
+        "call_kind": call.call_kind,
+        "caller": {"id": call.caller.id, "username": call.caller.username},
+        "conversation_id": call.conversation_id,
+        "sdp": call.offer_sdp,
+        "status": call.status,
+    })
+
+
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 def call_session(request, conversation_pk):
