@@ -1,8 +1,6 @@
 import io
 import re
-import json
 import warnings
-import traceback
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -37,7 +35,7 @@ from .models import (
     UserAvatar,
     UserPresence,
 )
-from .push_notifications import send_message_notifications, send_payload_to_subscriptions
+from .push_notifications import send_message_notifications
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
 
 
@@ -294,48 +292,6 @@ def push_subscriptions(request):
     return Response(status=201)
 
 
-@api_view(["GET", "POST"])
-@permission_classes([IsAuthenticated])
-def push_status(request):
-    try:
-        subscriptions = PushSubscription.objects.filter(user=request.user)
-        if request.method == "GET":
-            return Response({
-                "configured": bool(settings.VAPID_PUBLIC_KEY and settings.VAPID_PRIVATE_KEY),
-                "subscription_count": subscriptions.count(),
-            })
-
-        if not subscriptions.exists():
-            return Response({
-                "delivered": 0,
-                "failed": 0,
-                "removed": 0,
-                "error": "No push subscription is registered for this account.",
-            }, status=404)
-
-        result = send_payload_to_subscriptions(
-            subscriptions,
-            json.dumps({
-                "title": "Notifications enabled",
-                "body": "ChatHub push notifications are working.",
-                "tag": "notification-test",
-                "url": "/",
-            }),
-        )
-        status_code = 200 if result["delivered"] > 0 and result["failed"] == 0 else 200
-        if result["delivered"] == 0:
-            result["detail"] = result["error"] or "Test notification could not be delivered."
-        return Response(result, status=status_code)
-    except Exception as error:
-        exact_trace = traceback.format_exc().strip().splitlines()
-        exact_error = exact_trace[-1] if exact_trace else f"{type(error).__name__}: {error}"
-        return Response({
-            "delivered": 0,
-            "failed": 1,
-            "removed": 0,
-            "error": f"Push test crashed: {type(error).__name__}.",
-            "detail": exact_error,
-        }, status=200)
 
 
 @api_view(["GET"])

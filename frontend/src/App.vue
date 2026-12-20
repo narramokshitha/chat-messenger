@@ -53,7 +53,6 @@ const pushNotificationsEnabled = ref(false)
 const pushNotificationsConfigured = ref(false)
 const pushNotificationsBusy = ref(false)
 const pushNotificationsError = ref('')
-const pushNotificationsStatus = ref('')
 const authMode = ref('login')
 const username = ref('')
 const password = ref('')
@@ -232,15 +231,6 @@ async function enablePushNotifications() {
     throw error
   }
   pushNotificationsEnabled.value = true
-  try {
-    pushNotificationsStatus.value = 'Sending test notification…'
-    const testResult = await api('/api/push/status/', { method: 'POST' })
-    pushNotificationsStatus.value = testResult.delivered > 0
-      ? 'Test notification sent.'
-      : testResult.detail || testResult.error || 'Test notification could not be delivered.'
-  } catch (error) {
-    pushNotificationsStatus.value = error.message
-  }
 }
 
 async function disablePushNotifications() {
@@ -1804,7 +1794,6 @@ function clearSearchHistory() {
           <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
         </div>
         <p v-if="pushNotificationsError" class="notification-error" role="alert">{{ pushNotificationsError }}</p>
-        <p v-else-if="pushNotificationsStatus" class="notification-status" role="status">{{ pushNotificationsStatus }}</p>
         <p v-if="avatarError" class="profile-avatar-error" role="alert">{{ avatarError }}</p>
 
         <div class="section-heading"><span>Find a person</span></div>
