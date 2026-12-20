@@ -64,6 +64,18 @@ def send_payload_to_subscriptions(subscriptions, payload):
     if not settings.VAPID_PUBLIC_KEY or not settings.VAPID_PRIVATE_KEY:
         return {"delivered": 0, "failed": 0, "removed": 0, "error": "Push notifications are not configured."}
 
+    try:
+        vapid_claims = {"sub": settings.VAPID_CLAIMS_EMAIL}
+        if not vapid_claims["sub"].startswith(("mailto:", "https://")):
+            vapid_claims["sub"] = f"mailto:{vapid_claims['sub']}"
+    except Exception as error:
+        return {
+            "delivered": 0,
+            "failed": 0,
+            "removed": 0,
+            "error": f"Push configuration is invalid: {type(error).__name__}.",
+        }
+
     delivered = 0
     failed = 0
     removed = 0
@@ -80,7 +92,7 @@ def send_payload_to_subscriptions(subscriptions, payload):
                 },
                 data=payload,
                 vapid_private_key=settings.VAPID_PRIVATE_KEY,
-                vapid_claims={"sub": settings.VAPID_CLAIMS_EMAIL},
+                vapid_claims=vapid_claims,
                 ttl=3600,
                 timeout=5,
             )
@@ -105,6 +117,13 @@ def send_payload_to_subscriptions(subscriptions, payload):
                 "Push delivery failed for subscription %s (%s).",
                 subscription.pk,
                 type(error).__name__,
+            )
+        except Exception as error:
+            failed += 1
+            last_error = f"Push delivery failed: {type(error).__name__}."
+            logger.exception(
+                "Unexpected push delivery failure for subscription %s.",
+                subscription.pk,
             )
     return {
         "delivered": delivered,
