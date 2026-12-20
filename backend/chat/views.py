@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import emoji as emoji_utils
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -18,6 +20,7 @@ from .models import (
     ConversationReadState,
     Message,
     MessageReaction,
+    UserPresence,
 )
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
 
@@ -91,6 +94,35 @@ def update_profile(request):
     request.user.first_name = display_name
     request.user.save(update_fields=["first_name"])
     return Response(UserSerializer(request.user).data)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def presence_heartbeat(request):
+    UserPresence.objects.update_or_create(
+        user=request.user,
+        defaults={"last_seen": timezone.now()},
+    )
+    return Response(status=204)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def conversation_presence(request, conversation_pk):
+    conversation = get_object_or_404(
+        Conversation.objects.filter(members=request.user).prefetch_related("members"),
+        pk=conversation_pk,
+    )
+    other_member = next(
+        (member for member in conversation.members.all() if member.pk != request.user.pk),
+        None,
+    )
+    if other_member is None:
+        return Response({"detail": "No other conversation member was found."}, status=404)
+
+    last_seen = UserPresence.objects.filter(user=other_member).values_list("last_seen", flat=True).first()
+    is_online = last_seen is not None and last_seen >= timezone.now() - timedelta(seconds=90)
+    return Response({"is_online": is_online, "last_seen": last_seen})
 
 
 @api_view(["GET"])

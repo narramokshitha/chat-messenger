@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
@@ -7,9 +8,10 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 
 from .consumers import ChatConsumer
-from .models import Conversation, Message, MessageReaction
+from .models import Conversation, Message, MessageReaction, UserPresence
 
 
 class SessionCookieTests(TestCase):
@@ -25,6 +27,44 @@ class SessionCookieTests(TestCase):
         session_cookie = response.cookies[settings.SESSION_COOKIE_NAME]
         self.assertEqual(int(session_cookie["max-age"]), settings.SESSION_COOKIE_AGE)
         self.assertTrue(session_cookie["httponly"])
+
+
+class PresenceApiTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="password")
+        self.bob = User.objects.create_user(username="bob", password="password")
+        self.eve = User.objects.create_user(username="eve", password="password")
+        self.conversation = Conversation.objects.create()
+        self.conversation.members.add(self.alice, self.bob)
+        self.alice_client = Client()
+        self.alice_client.force_login(self.alice)
+        self.eve_client = Client()
+        self.eve_client.force_login(self.eve)
+
+    def test_member_can_see_online_and_last_seen_for_conversation_partner(self):
+        UserPresence.objects.create(user=self.bob, last_seen=timezone.now())
+
+        response = self.alice_client.get(f"/api/conversations/{self.conversation.id}/presence/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["is_online"])
+        self.assertIsNotNone(response.json()["last_seen"])
+
+        UserPresence.objects.filter(user=self.bob).update(
+            last_seen=timezone.now() - timedelta(minutes=5),
+        )
+        response = self.alice_client.get(f"/api/conversations/{self.conversation.id}/presence/")
+        self.assertFalse(response.json()["is_online"])
+
+    def test_presence_is_limited_to_conversation_members(self):
+        response = self.eve_client.get(f"/api/conversations/{self.conversation.id}/presence/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_authenticated_user_heartbeat_updates_last_seen(self):
+        response = self.alice_client.post("/api/auth/presence/")
+
+        self.assertEqual(response.status_code, 204)
+        self.assertTrue(UserPresence.objects.filter(user=self.alice, last_seen__gte=timezone.now() - timedelta(seconds=5)).exists())
 
 
 @override_settings(CSRF_TRUSTED_ORIGINS=["https://frontend.example"])

@@ -52,6 +52,8 @@ const messageSearchError = ref('')
 const messageSearchSubmitted = ref(false)
 const conversations = ref([])
 const activeConversation = ref(null)
+const activePresence = ref(null)
+const presenceError = ref('')
 const mobileChatOpen = ref(false)
 const mobileMessageToolbarId = ref(null)
 const messages = ref([])
@@ -75,6 +77,7 @@ const profileError = ref('')
 let composerSelectionStart = 0
 let composerSelectionEnd = 0
 let refreshTimer = null
+let presenceTimer = null
 let typingTimer = null
 let lastTypingSentAt = 0
 let messageSearchRequestId = 0
@@ -171,6 +174,8 @@ async function logout() {
   deleteMessageTarget.value = null
   profileDialogOpen.value = false
   clearInterval(refreshTimer)
+  clearInterval(presenceTimer)
+  activePresence.value = null
 }
 
 async function loadWorkspace() {
@@ -302,8 +307,26 @@ async function openConversation(conversation) {
   activeConversation.value = conversation
   mobileChatOpen.value = true
   chatError.value = ''
+  activePresence.value = null
+  presenceError.value = ''
+  void refreshConversationPresence(conversation.id)
   await loadMessages(conversation.id)
   connectSocket(conversation.id)
+}
+
+async function refreshConversationPresence(conversationId) {
+  try {
+    const presence = await api(`/api/conversations/${conversationId}/presence/`)
+    if (activeConversation.value?.id === conversationId) {
+      activePresence.value = presence
+      presenceError.value = ''
+    }
+  } catch (error) {
+    if (activeConversation.value?.id === conversationId) {
+      activePresence.value = null
+      presenceError.value = error.message
+    }
+  }
 }
 
 async function loadMessages(id) {
@@ -671,12 +694,26 @@ const activeThemeLabel = computed(() =>
 const lastOutgoingMessageId = computed(() =>
   messages.value.filter(message => message.sender.id === user.value?.id).at(-1)?.id,
 )
+const activePresenceLabel = computed(() => {
+  if (presenceError.value) return 'Status unavailable'
+  if (!activePresence.value) return 'Checking status…'
+  if (activePresence.value.is_online) return 'Online'
+  if (!activePresence.value.last_seen) return 'Offline'
+
+  const elapsed = Math.max(0, Date.now() - new Date(activePresence.value.last_seen).getTime())
+  if (elapsed < 60_000) return 'Last seen just now'
+  if (elapsed < 60 * 60_000) return `Last seen ${Math.floor(elapsed / 60_000)}m ago`
+  if (elapsed < 24 * 60 * 60_000) return `Last seen ${Math.floor(elapsed / (60 * 60_000))}h ago`
+  return `Last seen ${Math.floor(elapsed / (24 * 60 * 60_000))}d ago`
+})
 
 watch(activeConversation, (conversation) => {
   reactionPickerMessageId.value = null
   emojiPickerOpen.value = false
   messageMenuId.value = null
   mobileMessageToolbarId.value = null
+  activePresence.value = null
+  presenceError.value = ''
   if (editingMessageId.value || replyingTo.value) {
     editingMessageId.value = null
     replyingTo.value = null
@@ -693,6 +730,7 @@ watch(activeConversation, (conversation) => {
 onBeforeUnmount(() => {
   closeSocket()
   clearInterval(refreshTimer)
+  clearInterval(presenceTimer)
   window.removeEventListener('resize', updateVisualViewport)
   visualViewport?.removeEventListener('resize', updateVisualViewport)
   visualViewport?.removeEventListener('scroll', updateVisualViewport)
@@ -711,7 +749,22 @@ async function refreshWorkspace() {
 
 function startRefresh() {
   clearInterval(refreshTimer)
+  clearInterval(presenceTimer)
   refreshTimer = window.setInterval(refreshWorkspace, 5000)
+  void sendPresenceHeartbeat()
+  presenceTimer = window.setInterval(async () => {
+    await sendPresenceHeartbeat()
+    const conversationId = activeConversation.value?.id
+    if (conversationId) await refreshConversationPresence(conversationId)
+  }, 30_000)
+}
+
+async function sendPresenceHeartbeat() {
+  try {
+    await api('/api/auth/presence/', { method: 'POST' })
+  } catch (error) {
+    presenceError.value = error.message
+  }
 }
 
 async function deleteConversation(conversation) {
@@ -917,7 +970,11 @@ function clearSearchHistory() {
           <div class="avatar">{{ avatarInitials({ display_name: activeName }) }}</div>
           <div class="chat-title">
             <strong>{{ activeName }}</strong>
-            <small>{{ activeConversation ? 'Private conversation' : 'Your conversations' }}</small>
+            <small v-if="activeConversation" :title="presenceError || activePresenceLabel">
+              <span class="presence-dot" :class="{ online: activePresence?.is_online }" aria-hidden="true"></span>
+              {{ activePresenceLabel }}
+            </small>
+            <small v-else>Your conversations</small>
           </div>
           <div class="chat-header-actions">
             <button

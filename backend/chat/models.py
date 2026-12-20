@@ -47,3 +47,8 @@ class ConversationReadState(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["conversation", "user"], name="unique_conversation_read_state"),
         ]
+
+
+class UserPresence(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="presence")
+    last_seen = models.DateTimeField()

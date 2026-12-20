@@ -219,6 +219,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .chat-title { min-width: 0; flex: 1; display: grid; }
 .chat-title strong { overflow: hidden; color: #263945; font-size: 14px; letter-spacing: -0.02em; text-overflow: ellipsis; white-space: nowrap; }
 .chat-header small { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: #7e8b95; font-size: 10px; }
+.presence-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: #a7b2b9; }
+.presence-dot.online { background: #3c9b70; box-shadow: 0 0 0 3px #e6f3eb; }
 .chat-header-actions { display: flex; flex: 0 0 auto; gap: 4px; }
 .theme-button {
   height: 36px;
