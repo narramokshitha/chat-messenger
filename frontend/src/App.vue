@@ -4,6 +4,8 @@ import EmojiPicker from './components/EmojiPicker.vue'
 
 const RAILWAY_API_URL = "https://accurate-harmony-production-56114fa0.up.railway.app"
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
+const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
+const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
 const CHAT_THEMES = [
   { id: "classic", label: "Classic" },
   { id: "sunset", label: "Sunset" },
@@ -354,6 +356,32 @@ function conversationName(conversation) {
   return names.join(', ') || 'Chat'
 }
 
+function areMessagesGrouped(first, second) {
+  if (!first || !second || first.sender.id !== second.sender.id) return false
+
+  const elapsed = Date.parse(second.created_at) - Date.parse(first.created_at)
+  return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= MESSAGE_GROUP_WINDOW_MS
+}
+
+function isMessageGroupStart(index) {
+  return index === 0 || !areMessagesGrouped(messages.value[index - 1], messages.value[index])
+}
+
+function isMessageGroupEnd(index) {
+  return index === messages.value.length - 1
+    || !areMessagesGrouped(messages.value[index], messages.value[index + 1])
+}
+
+function formatMessageTime(timestamp) {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+
+  return new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
+}
+
 function themeStorageKey(conversationId) {
   return `chathub-theme:${user.value?.id || 'anonymous'}:${conversationId}`
 }
@@ -503,16 +531,22 @@ function rememberSearch(person) {
     <section v-else class="chat-shell" :class="{ 'mobile-chat-open': mobileChatOpen }">
       <aside class="sidebar">
         <header class="sidebar-header">
-          <div><span class="brand-mark small">C</span><strong>Chat Messenger</strong></div>
+          <div class="brand-lockup">
+            <span class="brand-mark small">C</span>
+            <span class="brand-copy"><strong>Chat Messenger</strong><small>MESSAGES, SIMPLIFIED</small></span>
+          </div>
           <button class="logout-button" type="button" @click="logout">Log out</button>
         </header>
 
-        <div class="profile"><span class="avatar">{{ user.username.slice(0, 1).toUpperCase() }}</span><strong>{{ user.username }}</strong></div>
+        <div class="profile">
+          <span class="avatar">{{ user.username.slice(0, 1).toUpperCase() }}</span>
+          <span class="profile-copy"><small>Signed in as</small><strong>{{ user.username }}</strong></span>
+        </div>
 
         <div class="section-heading"><span>Find a person</span></div>
         <form class="people-search" @submit.prevent="searchUser">
-          <input v-model="searchQuery" placeholder="Exact username" autocomplete="off" />
-          <button type="submit" aria-label="Search username">⌕</button>
+          <input v-model="searchQuery" placeholder="Search by username" autocomplete="off" />
+          <button type="submit" aria-label="Search username">Find</button>
         </form>
         <p v-if="searchError" class="people-search-error">{{ searchError }}</p>
         <div v-if="searchResult" class="people-list">
@@ -537,7 +571,10 @@ function rememberSearch(person) {
           </div>
         </div>
 
-        <div class="section-heading"><span>Recent chats</span></div>
+        <div class="section-heading conversations-heading">
+          <span>Recent chats</span>
+          <span class="section-count">{{ conversations.length }}</span>
+        </div>
         <div class="recent-chats">
           <div
             v-for="conversation in conversations"
@@ -570,6 +607,10 @@ function rememberSearch(person) {
               <button class="delete-conversation" @click.stop="deleteConversation(conversation)">Delete conversation</button>
             </div>
           </div>
+          <div v-if="!conversations.length" class="sidebar-empty">
+            <strong>No conversations yet</strong>
+            <span>Search for someone above to start chatting.</span>
+          </div>
         </div>
       </aside>
 
@@ -577,7 +618,10 @@ function rememberSearch(person) {
         <header class="chat-header">
           <button class="mobile-back-button" aria-label="Back to chats" @click="mobileChatOpen = false">←</button>
           <div class="avatar">{{ activeName.slice(0, 1).toUpperCase() }}</div>
-          <div class="chat-title"><strong>{{ activeName }}</strong><small>Direct message</small></div>
+          <div class="chat-title">
+            <strong>{{ activeName }}</strong>
+            <small>{{ activeConversation ? 'Private conversation' : 'Your conversations' }}</small>
+          </div>
           <div class="chat-header-actions">
             <button
               class="theme-button"
@@ -586,7 +630,10 @@ function rememberSearch(person) {
               :aria-label="`Change chat theme. Current theme: ${activeThemeLabel}`"
               :disabled="!activeConversation"
               @click="cycleChatTheme"
-            >◐</button>
+            >
+              <span class="theme-button-icon" aria-hidden="true">◐</span>
+              <span>Theme</span>
+            </button>
           </div>
         </header>
 
@@ -599,17 +646,21 @@ function rememberSearch(person) {
           </div>
 
           <div
-            v-for="message in messages"
+            v-for="(message, index) in messages"
             :key="message.id"
             class="message-row"
-            :class="{ own: message.sender.id === user.id }"
+            :class="{
+              own: message.sender.id === user.id,
+              'group-start': isMessageGroupStart(index),
+              'group-end': isMessageGroupEnd(index),
+            }"
           >
             <div class="message-bubble">
-              <small v-if="message.sender.id !== user.id">{{ message.sender.username }}</small>
+              <small
+                v-if="message.sender.id !== user.id && isMessageGroupStart(index)"
+                class="message-author"
+              >{{ message.sender.username }}</small>
               <p>{{ message.content }}</p>
-              <small v-if="message.id === lastOutgoingMessageId" class="message-status">
-                {{ message.is_read ? 'Seen' : 'Sent' }}
-              </small>
               <div v-if="message.reactions?.length" class="message-reactions">
                 <button
                   v-for="reaction in message.reactions"
@@ -624,13 +675,23 @@ function rememberSearch(person) {
                 </button>
               </div>
               <div class="reaction-tools">
-                <button
-                  type="button"
-                  class="reaction-trigger"
-                  :aria-label="`Add a reaction to ${message.sender.username}'s message`"
-                  :aria-expanded="reactionPickerMessageId === message.id"
-                  @click="toggleReactionPicker(message.id)"
-                >☺</button>
+                <div class="quick-reactions" role="group" :aria-label="`Quick reactions for ${message.sender.username}'s message`">
+                  <button
+                    v-for="emoji in REACTION_EMOJIS"
+                    :key="emoji"
+                    type="button"
+                    class="quick-reaction-button"
+                    :aria-label="`React with ${emoji}`"
+                    @click="toggleReaction(message, emoji)"
+                  >{{ emoji }}</button>
+                  <button
+                    type="button"
+                    class="reaction-plus"
+                    :aria-label="`More reactions for ${message.sender.username}'s message`"
+                    :aria-expanded="reactionPickerMessageId === message.id"
+                    @click="toggleReactionPicker(message.id)"
+                  >+</button>
+                </div>
                 <div
                   v-if="reactionPickerMessageId === message.id"
                   class="reaction-picker"
@@ -640,6 +701,12 @@ function rememberSearch(person) {
                   <EmojiPicker @select="emoji => toggleReaction(message, emoji)" />
                 </div>
               </div>
+              <small v-if="isMessageGroupEnd(index)" class="message-meta">
+                <time :datetime="message.created_at">{{ formatMessageTime(message.created_at) }}</time>
+                <span v-if="message.id === lastOutgoingMessageId" class="message-status">
+                  {{ message.is_read ? 'Seen' : 'Sent' }}
+                </span>
+              </small>
             </div>
           </div>
           <div
