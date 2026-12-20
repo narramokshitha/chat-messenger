@@ -133,6 +133,8 @@ let remoteMediaStream = null
 let pendingCallOffer = null
 let activeCallId = null
 let activeCallConversationId = null
+let ringtoneContext = null
+let ringtoneTimer = null
 const callSocketConnections = new Map()
 const callSocketReconnectTimers = new Map()
 let activeSocketReconnectTimer = null
@@ -663,6 +665,46 @@ function sendCallSignal(payload) {
   }
 }
 
+function playRingtonePattern() {
+  try {
+    if (!ringtoneContext) {
+      ringtoneContext = new (window.AudioContext || window.webkitAudioContext)()
+    }
+    if (ringtoneContext.state === 'suspended') void ringtoneContext.resume()
+    const oscillator = ringtoneContext.createOscillator()
+    const gain = ringtoneContext.createGain()
+    oscillator.type = 'sine'
+    oscillator.frequency.value = 880
+    gain.gain.value = 0.055
+    oscillator.connect(gain)
+    gain.connect(ringtoneContext.destination)
+    const now = ringtoneContext.currentTime
+    gain.gain.setValueAtTime(0.055, now)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55)
+    oscillator.start(now)
+    oscillator.stop(now + 0.55)
+  } catch {
+    // Browser audio policies may block the ringtone until the next user gesture.
+  }
+}
+
+function startRingtone() {
+  stopRingtone()
+  playRingtonePattern()
+  ringtoneTimer = window.setInterval(playRingtonePattern, 2200)
+}
+
+function stopRingtone() {
+  if (ringtoneTimer) {
+    clearInterval(ringtoneTimer)
+    ringtoneTimer = null
+  }
+  if (ringtoneContext?.state === 'running') {
+    void ringtoneContext.close()
+    ringtoneContext = null
+  }
+}
+
 function createCallPeerConnection() {
   const connection = new RTCPeerConnection({
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
@@ -718,8 +760,11 @@ async function startCall(kind) {
     callType.value = kind
     callMuted.value = false
     callCameraOff.value = false
-    activeCallId = crypto.randomUUID()
+    activeCallId = typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
     callState.value = 'outgoing'
+    startRingtone()
     const stream = await getCallMedia(kind)
     attachLocalMedia(stream)
     callPeerConnection = createCallPeerConnection()
@@ -741,6 +786,7 @@ async function startCall(kind) {
 async function acceptCall() {
   if (!pendingCallOffer) return
   try {
+    stopRingtone()
     const stream = await getCallMedia(pendingCallOffer.call_kind)
     attachLocalMedia(stream)
     callType.value = pendingCallOffer.call_kind
@@ -782,10 +828,12 @@ async function handleCallSignal(call) {
     callType.value = call.call_kind
     callState.value = 'incoming'
     pendingCallOffer = call
+    startRingtone()
     return
   }
   if (call.call_id !== activeCallId) return
   if (call.type === 'call_answer') {
+    stopRingtone()
     if (!callPeerConnection) return
     await callPeerConnection.setRemoteDescription(call.sdp)
     callState.value = 'connected'
@@ -794,6 +842,7 @@ async function handleCallSignal(call) {
       await callPeerConnection.addIceCandidate(call.candidate)
     }
   } else if (call.type === 'call_busy') {
+    stopRingtone()
     endCall('busy')
   } else if (call.type === 'call_end') {
     endCall(call.reason || 'ended', false)
@@ -801,7 +850,8 @@ async function handleCallSignal(call) {
 }
 
 function endCall(reason = 'ended', notifyPeer = true) {
-  if (notifyPeer && activeCallId && socket.value?.readyState === WebSocket.OPEN) {
+  stopRingtone()
+  if (notifyPeer && activeCallId) {
     sendCallSignal({
       type: 'call_end',
       call_id: activeCallId,
@@ -1594,6 +1644,7 @@ watch(activeConversation, (conversation) => {
 
 onBeforeUnmount(() => {
   endCall('ended')
+  stopRingtone()
   cancelAudioRecording()
   clearTimeout(userSearchTimer)
   closeSocket()
