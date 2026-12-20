@@ -4,6 +4,11 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 const RAILWAY_API_URL = "https://accurate-harmony-production-56114fa0.up.railway.app"
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
+const MESSAGE_EMOJIS = [
+  "😊", "😂", "😍", "🥰", "😭", "😮",
+  "🤔", "🙌", "👏", "🙏", "👍", "👎",
+  "❤️", "💕", "🔥", "🎉", "✨", "💯",
+]
 const CHAT_THEMES = [
   { id: "classic", label: "Classic" },
   { id: "sunset", label: "Sunset" },
@@ -57,6 +62,10 @@ const messagesElement = ref(null)
 const openMenuId = ref(null)
 const reactionPickerMessageId = ref(null)
 const chatTheme = ref("classic")
+const emojiPickerOpen = ref(false)
+const composerInput = ref(null)
+let composerSelectionStart = 0
+let composerSelectionEnd = 0
 let refreshTimer = null
 let typingTimer = null
 let lastTypingSentAt = 0
@@ -297,6 +306,42 @@ async function sendMessage() {
     await loadMessages(activeConversation.value.id)
   }
   messageText.value = ''
+  composerSelectionStart = 0
+  composerSelectionEnd = 0
+  emojiPickerOpen.value = false
+}
+
+function rememberComposerSelection(event) {
+  const input = event?.target || composerInput.value
+  if (!input) return
+
+  composerSelectionStart = input.selectionStart ?? messageText.value.length
+  composerSelectionEnd = input.selectionEnd ?? composerSelectionStart
+}
+
+function handleComposerInput(event) {
+  rememberComposerSelection(event)
+  sendTypingIndicator(event.target.value)
+}
+
+function toggleEmojiPicker() {
+  rememberComposerSelection()
+  emojiPickerOpen.value = !emojiPickerOpen.value
+}
+
+async function insertEmoji(emoji) {
+  const start = Math.min(composerSelectionStart, messageText.value.length)
+  const end = Math.min(Math.max(composerSelectionEnd, start), messageText.value.length)
+  messageText.value = `${messageText.value.slice(0, start)}${emoji}${messageText.value.slice(end)}`
+  const cursor = start + emoji.length
+  composerSelectionStart = cursor
+  composerSelectionEnd = cursor
+  emojiPickerOpen.value = false
+  sendTypingIndicator(messageText.value)
+
+  await nextTick()
+  composerInput.value?.focus()
+  composerInput.value?.setSelectionRange(cursor, cursor)
 }
 
 async function scrollToBottom() {
@@ -368,6 +413,7 @@ const lastOutgoingMessageId = computed(() =>
 
 watch(activeConversation, (conversation) => {
   reactionPickerMessageId.value = null
+  emojiPickerOpen.value = false
   if (conversation) {
     document.title = `${conversationName(conversation)} — Chat Messenger`
     chatTheme.value = loadChatTheme(conversation.id)
@@ -618,7 +664,35 @@ function rememberSearch(person) {
         </div>
 
         <form v-if="activeConversation" class="composer" @submit.prevent="sendMessage">
-          <input v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator($event.target.value)" />
+          <div class="composer-emoji">
+            <button
+              type="button"
+              class="emoji-toggle"
+              aria-label="Open emoji picker"
+              :aria-expanded="emojiPickerOpen"
+              @click="toggleEmojiPicker"
+            >😊</button>
+            <div v-if="emojiPickerOpen" class="emoji-picker" role="group" aria-label="Choose an emoji">
+              <button
+                v-for="emoji in MESSAGE_EMOJIS"
+                :key="emoji"
+                type="button"
+                :aria-label="`Insert ${emoji}`"
+                @mousedown.prevent
+                @click="insertEmoji(emoji)"
+              >{{ emoji }}</button>
+            </div>
+          </div>
+          <input
+            ref="composerInput"
+            v-model="messageText"
+            placeholder="Write a message"
+            autocomplete="off"
+            @input="handleComposerInput"
+            @click="rememberComposerSelection"
+            @keyup="rememberComposerSelection"
+            @select="rememberComposerSelection"
+          />
           <button type="submit" aria-label="Send message">➤</button>
         </form>
       </section>
