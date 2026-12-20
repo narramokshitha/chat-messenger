@@ -237,7 +237,7 @@ async function enablePushNotifications() {
     const testResult = await api('/api/push/status/', { method: 'POST' })
     pushNotificationsStatus.value = testResult.delivered > 0
       ? 'Test notification sent.'
-      : testResult.error || testResult.detail || 'Test notification could not be delivered.'
+      : testResult.detail || testResult.error || 'Test notification could not be delivered.'
   } catch (error) {
     pushNotificationsStatus.value = error.message
   }
