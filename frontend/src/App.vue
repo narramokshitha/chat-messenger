@@ -75,8 +75,10 @@ const composerInput = ref(null)
 const profileDialogOpen = ref(false)
 const profileUsername = ref('')
 const profileError = ref('')
-const avatarFile = ref(null)
-const avatarPreviewUrl = ref('')
+const avatarInput = ref(null)
+const avatarMenuOpen = ref(false)
+const avatarUploading = ref(false)
+const avatarError = ref('')
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
@@ -295,7 +297,6 @@ async function openSearchResult(message) {
 function openProfileDialog() {
   profileUsername.value = user.value.username
   profileError.value = ''
-  clearAvatarSelection()
   currentPassword.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
@@ -305,7 +306,6 @@ function openProfileDialog() {
 
 function closeProfileDialog() {
   profileDialogOpen.value = false
-  clearAvatarSelection()
   currentPassword.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
@@ -323,29 +323,40 @@ function togglePasswordChange() {
   profileError.value = ''
 }
 
-function clearAvatarSelection() {
-  if (avatarPreviewUrl.value) URL.revokeObjectURL(avatarPreviewUrl.value)
-  avatarFile.value = null
-  avatarPreviewUrl.value = ''
+function chooseAvatar() {
+  avatarMenuOpen.value = false
+  avatarInput.value?.click()
 }
 
-function selectAvatar(event) {
+function toggleAvatarMenu() {
+  avatarMenuOpen.value = !avatarMenuOpen.value
+  avatarError.value = ''
+}
+
+async function selectAvatar(event) {
   const file = event.target.files?.[0]
   if (!file) return
+  event.target.value = ''
   if (file.size > 5 * 1024 * 1024) {
-    profileError.value = 'Image must be 5 MB or smaller.'
-    event.target.value = ''
+    avatarError.value = 'Image must be 5 MB or smaller.'
     return
   }
   if (file.type && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    profileError.value = 'Choose a JPEG, PNG, or WebP image.'
-    event.target.value = ''
+    avatarError.value = 'Choose a JPEG, PNG, or WebP image.'
     return
   }
-  profileError.value = ''
-  clearAvatarSelection()
-  avatarFile.value = file
-  avatarPreviewUrl.value = URL.createObjectURL(file)
+  avatarError.value = ''
+  avatarUploading.value = true
+  try {
+    const formData = new FormData()
+    formData.set('avatar', file)
+    const updatedUser = await api('/api/auth/avatar/', { method: 'PUT', body: formData })
+    applyUpdatedUser(updatedUser)
+  } catch (error) {
+    avatarError.value = error.message
+  } finally {
+    avatarUploading.value = false
+  }
 }
 
 function applyUpdatedUser(updatedUser) {
@@ -380,12 +391,16 @@ function hideFailedAvatar(event) {
 }
 
 async function removeAvatar() {
-  profileError.value = ''
+  avatarMenuOpen.value = false
+  avatarError.value = ''
+  avatarUploading.value = true
   try {
     const updatedUser = await api('/api/auth/avatar/', { method: 'DELETE' })
     applyUpdatedUser(updatedUser)
   } catch (error) {
-    profileError.value = error.message
+    avatarError.value = error.message
+  } finally {
+    avatarUploading.value = false
   }
 }
 
@@ -411,17 +426,11 @@ async function saveProfile() {
         confirm_password: confirmPassword.value,
       })
     }
-    let updatedUser = await api('/api/auth/profile/', {
+    const updatedUser = await api('/api/auth/profile/', {
       method: 'PATCH',
       body: JSON.stringify(profileUpdate),
     })
     applyUpdatedUser(updatedUser)
-    if (avatarFile.value) {
-      const formData = new FormData()
-      formData.set('avatar', avatarFile.value)
-      updatedUser = await api('/api/auth/avatar/', { method: 'PUT', body: formData })
-      applyUpdatedUser(updatedUser)
-    }
     closeProfileDialog()
   } catch (error) {
     profileError.value = error.message
@@ -891,7 +900,6 @@ watch(activeConversation, (conversation) => {
 })
 
 onBeforeUnmount(() => {
-  clearAvatarSelection()
   clearTimeout(userSearchTimer)
   closeSocket()
   clearInterval(refreshTimer)
@@ -1019,7 +1027,7 @@ function clearSearchHistory() {
     </section>
 
     <section v-else class="chat-shell" :class="{ 'mobile-chat-open': mobileChatOpen }">
-      <aside class="sidebar">
+      <aside class="sidebar" @click="avatarMenuOpen = false">
         <header class="sidebar-header">
           <div class="brand-lockup">
             <span class="brand-mark small">C</span>
@@ -1029,13 +1037,42 @@ function clearSearchHistory() {
         </header>
 
         <div class="profile">
-          <span class="avatar">
-            {{ avatarInitials(user) }}
-            <img v-if="avatarUrl(user)" :key="avatarUrl(user)" :src="avatarUrl(user)" alt="" @error="hideFailedAvatar" />
-          </span>
+          <div class="profile-avatar">
+            <span class="avatar">
+              {{ avatarInitials(user) }}
+              <img v-if="avatarUrl(user)" :key="avatarUrl(user)" :src="avatarUrl(user)" alt="" @error="hideFailedAvatar" />
+            </span>
+            <button
+              type="button"
+              class="avatar-edit-trigger"
+              aria-label="Edit profile picture"
+              :aria-expanded="avatarMenuOpen"
+              :disabled="avatarUploading"
+              @click.stop="toggleAvatarMenu"
+            >✎</button>
+            <div v-if="avatarMenuOpen" class="avatar-actions" @click.stop>
+              <button type="button" :disabled="avatarUploading" @click="chooseAvatar">
+                {{ avatarUploading ? 'Uploading…' : 'Upload picture' }}
+              </button>
+              <button
+                v-if="user?.avatar_updated_at"
+                type="button"
+                :disabled="avatarUploading"
+                @click="removeAvatar"
+              >Remove picture</button>
+            </div>
+            <input
+              ref="avatarInput"
+              class="avatar-file-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              @change="selectAvatar"
+            />
+          </div>
           <span class="profile-copy"><small>Signed in as</small><strong>{{ displayName(user) }}</strong></span>
           <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
         </div>
+        <p v-if="avatarError" class="profile-avatar-error" role="alert">{{ avatarError }}</p>
 
         <div class="section-heading"><span>Find a person</span></div>
         <form class="people-search" @submit.prevent="searchUser">
@@ -1352,31 +1389,6 @@ function clearSearchHistory() {
           Username
           <input v-model="profileUsername" maxlength="150" autocomplete="username" autocapitalize="none" spellcheck="false" required />
         </label>
-        <div class="profile-avatar-editor">
-          <span class="avatar">
-            {{ avatarInitials(user) }}
-            <img
-              v-if="avatarPreviewUrl || avatarUrl(user)"
-              :key="avatarPreviewUrl || avatarUrl(user)"
-              :src="avatarPreviewUrl || avatarUrl(user)"
-              alt=""
-              @error="hideFailedAvatar"
-            />
-          </span>
-          <div class="profile-avatar-controls">
-            <label class="modal-label">
-              Profile picture
-              <input type="file" accept="image/jpeg,image/png,image/webp" @change="selectAvatar" />
-            </label>
-            <small>JPEG, PNG, or WebP · up to 5 MB</small>
-            <button
-              v-if="user?.avatar_updated_at && !avatarFile"
-              type="button"
-              class="secondary-button"
-              @click="removeAvatar"
-            >Remove picture</button>
-          </div>
-        </div>
         <div class="profile-password-fields">
           <button
             type="button"
