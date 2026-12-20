@@ -135,6 +135,7 @@ let activeCallId = null
 let activeCallConversationId = null
 let ringtoneContext = null
 let ringtoneTimer = null
+let callPollTimer = null
 const callSocketConnections = new Map()
 const callSocketReconnectTimers = new Map()
 let activeSocketReconnectTimer = null
@@ -281,6 +282,7 @@ async function bootstrap() {
 
   loadSearchHistory()
   startRefresh()
+  startCallPolling()
   try {
     await loadWorkspace()
     await openNotificationConversation()
@@ -308,6 +310,7 @@ async function submitAuth() {
     void refreshPushNotificationState()
     loadSearchHistory()
     startRefresh()
+    startCallPolling()
   } catch (error) {
     authError.value = error.message
   }
@@ -318,6 +321,14 @@ async function logout() {
   await api('/api/auth/logout/', { method: 'POST' })
   closeSocket()
   closeCallSockets()
+  if (callPollTimer) {
+    clearInterval(callPollTimer)
+    callPollTimer = null
+  }
+  if (callPollTimer) {
+    clearInterval(callPollTimer)
+    callPollTimer = null
+  }
   closeProfileDialog()
   user.value = null
   mobileChatOpen.value = false
@@ -777,6 +788,14 @@ async function startCall(kind) {
       call_kind: kind,
       sdp: callPeerConnection.localDescription,
     })
+    await api(`/api/calls/${activeConversation.value.id}/`, {
+      method: 'POST',
+      body: JSON.stringify({
+        call_id: activeCallId,
+        call_kind: kind,
+        sdp: callPeerConnection.localDescription,
+      }),
+    })
   } catch (error) {
     endCall('failed')
     chatError.value = `Couldn't start call: ${error.message}`
@@ -805,10 +824,44 @@ async function acceptCall() {
       call_kind: callType.value,
       sdp: callPeerConnection.localDescription,
     })
+    await api(`/api/calls/${activeCallConversationId}/${activeCallId}/`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sdp: callPeerConnection.localDescription }),
+    })
   } catch (error) {
     endCall('failed')
     chatError.value = `Couldn't accept call: ${error.message}`
   }
+}
+
+async function pollCallSessions() {
+  if (!user.value || callState.value) return
+  for (const conversation of conversations.value) {
+    try {
+      const call = await api(`/api/calls/${conversation.id}/`)
+      if (!call.active) continue
+      await handleCallSignal({
+        type: 'call_offer',
+        call_id: call.call_id,
+        call_kind: call.call_kind,
+        sender_id: call.caller.id,
+        sender_name: call.caller.username,
+        conversation_id: call.conversation_id,
+        sdp: call.sdp,
+      })
+      return
+    } catch {
+      // Keep polling; a temporary backend failure must not disrupt chat.
+    }
+  }
+}
+
+function startCallPolling() {
+  if (callPollTimer) clearInterval(callPollTimer)
+  callPollTimer = window.setInterval(() => {
+    void pollCallSessions()
+  }, 1000)
+  void pollCallSessions()
 }
 
 async function handleCallSignal(call) {
@@ -858,6 +911,10 @@ function endCall(reason = 'ended', notifyPeer = true) {
       call_kind: callType.value,
       reason,
     })
+    if (activeCallConversationId) {
+      void api(`/api/calls/${activeCallConversationId}/${activeCallId}/`, { method: 'DELETE' })
+        .catch(() => {})
+    }
   }
   callPeerConnection?.close()
   callPeerConnection = null
@@ -900,6 +957,10 @@ function declineCall() {
       call_kind: callType.value,
       reason: 'declined',
     })
+    if (activeCallConversationId) {
+      void api(`/api/calls/${activeCallConversationId}/${activeCallId}/`, { method: 'DELETE' })
+        .catch(() => {})
+    }
   }
   endCall('declined', false)
 }

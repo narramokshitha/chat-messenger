@@ -15,7 +15,7 @@ from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
 
 from .consumers import ChatConsumer
-from .models import AudioAttachment, Conversation, Message, MessageReaction, PushSubscription, UserAvatar, UserPresence
+from .models import AudioAttachment, CallSession, Conversation, Message, MessageReaction, PushSubscription, UserAvatar, UserPresence
 from .push_notifications import send_message_notifications
 
 
@@ -111,6 +111,75 @@ class PushSubscriptionApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 204)
         self.assertTrue(PushSubscription.objects.filter(pk=subscription.pk).exists())
+
+
+class CallSessionApiTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="password")
+        self.bob = User.objects.create_user(username="bob", password="password")
+        self.eve = User.objects.create_user(username="eve", password="password")
+        self.conversation = Conversation.objects.create()
+        self.conversation.members.add(self.alice, self.bob)
+        self.alice_client = Client()
+        self.alice_client.force_login(self.alice)
+        self.bob_client = Client()
+        self.bob_client.force_login(self.bob)
+        self.eve_client = Client()
+        self.eve_client.force_login(self.eve)
+
+    def test_recipient_polls_active_call_offer(self):
+        create_response = self.alice_client.post(
+            f"/api/calls/{self.conversation.id}/",
+            data=json.dumps({
+                "call_id": "call-123",
+                "call_kind": "video",
+                "sdp": {"type": "offer", "sdp": "offer-data"},
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(create_response.status_code, 201)
+
+        poll_response = self.bob_client.get(f"/api/calls/{self.conversation.id}/")
+        self.assertEqual(poll_response.status_code, 200)
+        self.assertTrue(poll_response.json()["active"])
+        self.assertEqual(poll_response.json()["call_id"], "call-123")
+        self.assertEqual(poll_response.json()["caller"]["username"], "alice")
+        self.assertEqual(poll_response.json()["sdp"]["type"], "offer")
+
+        self.assertFalse(
+            self.alice_client.get(f"/api/calls/{self.conversation.id}/").json()["active"]
+        )
+        self.assertEqual(
+            self.eve_client.get(f"/api/calls/{self.conversation.id}/").status_code,
+            404,
+        )
+
+    def test_answer_and_end_call_session(self):
+        call = CallSession.objects.create(
+            conversation=self.conversation,
+            caller=self.alice,
+            call_id="call-456",
+            call_kind="voice",
+            offer_sdp={"type": "offer", "sdp": "offer-data"},
+            expires_at=timezone.now() + timedelta(seconds=45),
+        )
+
+        answer_response = self.bob_client.patch(
+            f"/api/calls/{self.conversation.id}/{call.call_id}/",
+            data=json.dumps({"sdp": {"type": "answer", "sdp": "answer-data"}}),
+            content_type="application/json",
+        )
+        self.assertEqual(answer_response.status_code, 200)
+        call.refresh_from_db()
+        self.assertEqual(call.status, "connected")
+        self.assertEqual(call.answer_sdp["type"], "answer")
+
+        end_response = self.bob_client.delete(
+            f"/api/calls/{self.conversation.id}/{call.call_id}/",
+        )
+        self.assertEqual(end_response.status_code, 204)
+        call.refresh_from_db()
+        self.assertEqual(call.status, "ended")
 
 
 class PushDeliveryTests(TestCase):

@@ -27,6 +27,7 @@ from rest_framework.response import Response
 
 from .models import (
     AudioAttachment,
+    CallSession,
     Conversation,
     ConversationReadState,
     Message,
@@ -35,7 +36,7 @@ from .models import (
     UserAvatar,
     UserPresence,
 )
-from .push_notifications import send_message_notifications
+from .push_notifications import send_call_notifications, send_message_notifications
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
 
 
@@ -290,6 +291,118 @@ def push_subscriptions(request):
         subscription.auth = auth
         subscription.save(update_fields=["p256dh", "auth", "updated_at"])
     return Response(status=201)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def call_session(request, conversation_pk):
+    conversation = get_object_or_404(
+        Conversation.objects.filter(members=request.user),
+        pk=conversation_pk,
+    )
+    now = timezone.now()
+    CallSession.objects.filter(
+        conversation=conversation,
+        status="ringing",
+        expires_at__lte=now,
+    ).update(status="ended")
+
+    if request.method == "GET":
+        call = (
+            CallSession.objects.filter(
+                conversation=conversation,
+                status="ringing",
+                expires_at__gt=now,
+            )
+            .exclude(caller=request.user)
+            .select_related("caller")
+            .order_by("-created_at")
+            .first()
+        )
+        if call is None:
+            return Response({"active": False})
+        return Response({
+            "active": True,
+            "call_id": call.call_id,
+            "call_kind": call.call_kind,
+            "caller": {
+                "id": call.caller.id,
+                "username": call.caller.username,
+            },
+            "conversation_id": conversation.id,
+            "sdp": call.offer_sdp,
+            "status": call.status,
+        })
+
+    call_kind = request.data.get("call_kind")
+    call_id = request.data.get("call_id")
+    offer_sdp = request.data.get("sdp")
+    if call_kind not in {"voice", "video"}:
+        return Response({"detail": "Invalid call type."}, status=400)
+    if not isinstance(call_id, str) or not call_id:
+        return Response({"detail": "Invalid call ID."}, status=400)
+
+    CallSession.objects.filter(
+        conversation=conversation,
+        status="ringing",
+    ).exclude(caller=request.user).update(status="ended")
+    CallSession.objects.filter(
+        conversation=conversation,
+        caller=request.user,
+        status="ringing",
+    ).update(status="ended")
+    call = CallSession.objects.create(
+        conversation=conversation,
+        caller=request.user,
+        call_id=call_id,
+        call_kind=call_kind,
+        offer_sdp=offer_sdp,
+        expires_at=now + timedelta(seconds=45),
+    )
+    payload = {
+        "type": "call_offer",
+        "call_id": call.call_id,
+        "call_kind": call.call_kind,
+        "sender_id": request.user.id,
+        "sender_name": request.user.username,
+        "conversation_id": conversation.id,
+        "sdp": call.offer_sdp,
+    }
+    async_to_sync(get_channel_layer().group_send)(
+        f"chat_{conversation.pk}",
+        {"type": "chat.call", "call": payload},
+    )
+    send_call_notifications(conversation.id, request.user.id, call_kind)
+    return Response({
+        "active": True,
+        "call_id": call.call_id,
+        "call_kind": call.call_kind,
+        "conversation_id": conversation.id,
+    }, status=201)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+def update_call_session(request, conversation_pk, call_id):
+    conversation = get_object_or_404(
+        Conversation.objects.filter(members=request.user),
+        pk=conversation_pk,
+    )
+    call = get_object_or_404(
+        CallSession.objects.filter(
+            conversation=conversation,
+            call_id=call_id,
+        ),
+    )
+    if request.method == "DELETE":
+        call.status = "ended"
+        call.save(update_fields=["status"])
+        return Response(status=204)
+
+    call.answer_sdp = request.data.get("sdp")
+    call.status = "connected"
+    call.save(update_fields=["answer_sdp", "status"])
+    return Response({"active": True, "call_id": call.call_id, "status": call.status})
 
 
 

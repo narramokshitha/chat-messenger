@@ -74,3 +74,15 @@ class PushSubscription(models.Model):
     auth = models.CharField(max_length=255)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class CallSession(models.Model):
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name="call_sessions")
+    caller = models.ForeignKey(User, on_delete=models.CASCADE, related_name="started_calls")
+    call_id = models.CharField(max_length=64, unique=True)
+    call_kind = models.CharField(max_length=16)
+    offer_sdp = models.JSONField(null=True, blank=True)
+    answer_sdp = models.JSONField(null=True, blank=True)
+    status = models.CharField(max_length=16, default="ringing")
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
