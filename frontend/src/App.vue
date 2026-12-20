@@ -5,6 +5,7 @@ import EmojiPicker from './components/EmojiPicker.vue'
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
 const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
 const MAX_AUDIO_RECORDING_MS = 2 * 60 * 1000
+const MESSAGE_REPLY_SWIPE_THRESHOLD = 72
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
 const CHAT_THEMES = [
   { id: "classic", label: "Classic" },
@@ -58,6 +59,8 @@ const presenceError = ref('')
 const mobileChatOpen = ref(false)
 const mobileMessageToolbarId = ref(null)
 const messages = ref([])
+const swipeMessageId = ref(null)
+const swipeOffset = ref(0)
 const chatError = ref('')
 const otherUserTyping = ref(false)
 const messageText = ref('')
@@ -104,6 +107,7 @@ let audioRecordingStartedAt = 0
 let recordingConversationId = null
 let recordingReplyToId = null
 let discardAudioRecording = false
+let messageSwipe = null
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -829,6 +833,45 @@ function replyToMessage(message) {
   nextTick(() => composerInput.value?.focus())
 }
 
+function startMessageSwipe(event, message) {
+  if (!event.isPrimary || event.button !== 0 || event.target.closest('button, audio, input, textarea, a, .reaction-tools')) return
+
+  messageSwipe = {
+    message,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    axis: null,
+  }
+  event.currentTarget.setPointerCapture(event.pointerId)
+}
+
+function moveMessageSwipe(event) {
+  if (!messageSwipe || event.pointerId !== messageSwipe.pointerId) return
+
+  const deltaX = event.clientX - messageSwipe.startX
+  const deltaY = event.clientY - messageSwipe.startY
+  if (!messageSwipe.axis && (Math.abs(deltaX) > 8 || Math.abs(deltaY) > 8)) {
+    messageSwipe.axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'horizontal' : 'vertical'
+  }
+  if (messageSwipe.axis !== 'horizontal') return
+
+  event.preventDefault()
+  swipeMessageId.value = deltaX > 0 ? messageSwipe.message.id : null
+  swipeOffset.value = Math.max(0, Math.min(deltaX, MESSAGE_REPLY_SWIPE_THRESHOLD + 24))
+}
+
+function endMessageSwipe(event) {
+  if (!messageSwipe || event.pointerId !== messageSwipe.pointerId) return
+
+  const shouldReply = messageSwipe.axis === 'horizontal' && swipeOffset.value >= MESSAGE_REPLY_SWIPE_THRESHOLD
+  const message = messageSwipe.message
+  messageSwipe = null
+  swipeMessageId.value = null
+  swipeOffset.value = 0
+  if (shouldReply) replyToMessage(message)
+}
+
 function editMessage(message) {
   editingMessageId.value = message.id
   replyingTo.value = null
@@ -1420,7 +1463,19 @@ function clearSearchHistory() {
               'mobile-actions-open': mobileMessageToolbarId === message.id,
             }"
           >
-            <div class="message-bubble">
+            <div
+              class="message-bubble"
+              :class="{
+                'message-bubble-swiping': swipeMessageId === message.id,
+                'message-bubble-reply-ready': swipeMessageId === message.id && swipeOffset >= MESSAGE_REPLY_SWIPE_THRESHOLD,
+              }"
+              :style="swipeMessageId === message.id ? { transform: `translateX(${swipeOffset}px)` } : undefined"
+              @pointerdown="startMessageSwipe($event, message)"
+              @pointermove="moveMessageSwipe"
+              @pointerup="endMessageSwipe"
+              @pointercancel="endMessageSwipe"
+              @lostpointercapture="endMessageSwipe"
+            >
               <small
                 v-if="message.sender.id !== user.id && isMessageGroupStart(index)"
                 class="message-author"
