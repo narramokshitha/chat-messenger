@@ -910,6 +910,9 @@ function startCallPolling() {
 async function handleCallSignal(call) {
   if (call.sender_id === user.value?.id) return
   if (call.type === 'call_offer') {
+    if (activeCallId === call.call_id && callState.value === 'incoming') {
+      return
+    }
     if (callState.value) {
       sendCallSignal({
         type: 'call_busy',
@@ -924,6 +927,7 @@ async function handleCallSignal(call) {
     callType.value = call.call_kind
     callState.value = 'incoming'
     pendingCallOffer = call
+    chatError.value = ''
     startRingtone()
     return
   }
