@@ -251,7 +251,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(91, 98, 202,
 .message-reaction.selected { border-color: var(--chat-accent); background: var(--chat-accent-soft); color: var(--chat-accent); }
 .reaction-tools { position: absolute; z-index: 4; top: -16px; right: 8px; display: flex; justify-content: flex-end; margin-top: 0; opacity: 0; transition: opacity 140ms ease; }
 .message-row:hover .reaction-tools, .reaction-tools:focus-within { opacity: 1; }
-.quick-reactions { display: flex; align-items: center; gap: 1px; border: 1px solid #e5e7ee; border-radius: 999px; padding: 3px; background: white; box-shadow: 0 4px 12px rgba(31, 40, 74, 0.1); }
+.message-hover-toolbar { display: flex; align-items: center; gap: 3px; border: 1px solid #e5e7ee; border-radius: 999px; padding: 3px; background: white; box-shadow: 0 4px 12px rgba(31, 40, 74, 0.1); }
+.quick-reactions { display: flex; align-items: center; gap: 1px; }
 .quick-reaction-button, .reaction-plus { width: 27px; height: 27px; display: grid; place-items: center; border: 0; border-radius: 50%; padding: 0; background: transparent; }
 .quick-reaction-button { font-size: 15px; }
 .quick-reaction-button:hover { transform: translateY(-1px); background: #f1f2f8; }
@@ -278,13 +279,11 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(91, 98, 202,
 }
 .message-row:not(.own) .reaction-picker { right: auto; left: 0; }
 .message-row:not(.own) .reaction-tools { right: auto; left: 8px; }
-.message-actions { position: absolute; z-index: 4; top: -12px; right: -34px; opacity: 0; transition: opacity 140ms ease; }
-.message-row.own .message-actions { right: auto; left: -34px; }
-.message-row:hover .message-actions, .message-actions:focus-within { opacity: 1; }
-.message-actions-trigger { width: 28px; height: 28px; border: 1px solid #e5e7ee; border-radius: 50%; padding: 0 0 5px; background: white; color: #757e91; font-size: 17px; line-height: 1; box-shadow: 0 3px 9px rgba(31, 40, 74, 0.1); }
-.message-actions-trigger:hover { color: var(--chat-accent); }
-.message-actions-menu { position: absolute; z-index: 8; top: 32px; right: 0; display: grid; min-width: 154px; gap: 2px; border: 1px solid #e6e8ef; border-radius: 11px; padding: 5px; background: white; box-shadow: 0 12px 30px rgba(37, 46, 82, 0.16); }
-.message-row.own .message-actions-menu { right: auto; left: 0; }
+.message-actions { position: relative; z-index: 4; }
+.message-actions-trigger { width: 27px; height: 27px; border: 0; border-left: 1px solid #e5e7ee; border-radius: 0 50% 50% 0; padding: 0 0 5px 3px; background: transparent; color: #757e91; font-size: 17px; line-height: 1; }
+.message-actions-trigger:hover { background: #f1f2f8; color: var(--chat-accent); }
+.message-actions-menu { position: absolute; z-index: 8; top: 32px; left: 0; display: grid; min-width: 154px; gap: 2px; border: 1px solid #e6e8ef; border-radius: 11px; padding: 5px; background: white; box-shadow: 0 12px 30px rgba(37, 46, 82, 0.16); }
+.message-row.own .message-actions-menu { right: 0; left: auto; }
 .message-actions-menu button { border: 0; border-radius: 7px; padding: 8px 9px; background: transparent; color: #505a6f; text-align: left; font-size: 11px; font-weight: 600; }
 .message-actions-menu button:hover { background: #f2f3f8; }
 .message-actions-menu button.danger-action { color: #bd4759; }

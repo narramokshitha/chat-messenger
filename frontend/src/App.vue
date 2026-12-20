@@ -931,22 +931,41 @@ function rememberSearch(person) {
                 </button>
               </div>
               <div class="reaction-tools">
-                <div class="quick-reactions" role="group" :aria-label="`Quick reactions for ${message.sender.username}'s message`">
-                  <button
-                    v-for="emoji in REACTION_EMOJIS"
-                    :key="emoji"
-                    type="button"
-                    class="quick-reaction-button"
-                    :aria-label="`React with ${emoji}`"
-                    @click="toggleReaction(message, emoji)"
-                  >{{ emoji }}</button>
-                  <button
-                    type="button"
-                    class="reaction-plus"
-                    :aria-label="`More reactions for ${message.sender.username}'s message`"
-                    :aria-expanded="reactionPickerMessageId === message.id"
-                    @click="toggleReactionPicker(message.id)"
-                  >+</button>
+                <div class="message-hover-toolbar">
+                  <div class="quick-reactions" role="group" :aria-label="`Quick reactions for ${message.sender.username}'s message`">
+                    <button
+                      v-for="emoji in REACTION_EMOJIS"
+                      :key="emoji"
+                      type="button"
+                      class="quick-reaction-button"
+                      :aria-label="`React with ${emoji}`"
+                      @click="toggleReaction(message, emoji)"
+                    >{{ emoji }}</button>
+                    <button
+                      type="button"
+                      class="reaction-plus"
+                      :aria-label="`More reactions for ${message.sender.username}'s message`"
+                      :aria-expanded="reactionPickerMessageId === message.id"
+                      @click="toggleReactionPicker(message.id)"
+                    >+</button>
+                  </div>
+                  <div class="message-actions">
+                    <button
+                      type="button"
+                      class="message-actions-trigger"
+                      :aria-label="`Actions for message from ${displayName(message.sender)}`"
+                      :aria-expanded="messageMenuId === message.id"
+                      @click.stop="messageMenuId = messageMenuId === message.id ? null : message.id"
+                    >···</button>
+                    <div v-if="messageMenuId === message.id" class="message-actions-menu">
+                      <button type="button" @click.stop="replyToMessage(message)">Reply</button>
+                      <button type="button" @click.stop="copyMessage(message)">Copy text</button>
+                      <template v-if="message.sender.id === user.id">
+                        <button type="button" @click.stop="editMessage(message)">Edit message</button>
+                        <button type="button" class="danger-action" @click.stop="deleteMessageTarget = message; messageMenuId = null">Delete…</button>
+                      </template>
+                    </div>
+                  </div>
                 </div>
                 <div
                   v-if="reactionPickerMessageId === message.id"
@@ -955,23 +974,6 @@ function rememberSearch(person) {
                   aria-label="Choose a reaction"
                 >
                   <EmojiPicker @select="emoji => toggleReaction(message, emoji)" />
-                </div>
-              </div>
-              <div class="message-actions">
-                <button
-                  type="button"
-                  class="message-actions-trigger"
-                  :aria-label="`Actions for message from ${displayName(message.sender)}`"
-                  :aria-expanded="messageMenuId === message.id"
-                  @click.stop="messageMenuId = messageMenuId === message.id ? null : message.id"
-                >···</button>
-                <div v-if="messageMenuId === message.id" class="message-actions-menu">
-                  <button type="button" @click.stop="replyToMessage(message)">Reply</button>
-                  <button type="button" @click.stop="copyMessage(message)">Copy text</button>
-                  <template v-if="message.sender.id === user.id">
-                    <button type="button" @click.stop="editMessage(message)">Edit message</button>
-                    <button type="button" class="danger-action" @click.stop="deleteMessageTarget = message; messageMenuId = null">Delete…</button>
-                  </template>
                 </div>
               </div>
               <small v-if="isMessageGroupEnd(index) || message.edited_at" class="message-meta">
