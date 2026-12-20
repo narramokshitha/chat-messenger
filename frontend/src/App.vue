@@ -1552,15 +1552,6 @@ function clearSearchHistory() {
               <EmojiPicker @select="insertEmoji" />
             </div>
           </div>
-          <button
-            type="button"
-            class="audio-record-button"
-            :class="{ recording: audioRecording }"
-            :disabled="sendingMessage || audioRecordingPending"
-            :aria-label="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
-            :title="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
-            @click="toggleAudioRecording"
-          >{{ audioRecording ? '■' : '🎙' }}</button>
           <input
             ref="composerInput"
             v-model="messageText"
@@ -1573,6 +1564,23 @@ function clearSearchHistory() {
             @select="rememberComposerSelection"
           />
           <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
+          <button
+            type="button"
+            class="audio-record-button"
+            :class="{ recording: audioRecording }"
+            :disabled="sendingMessage || audioRecordingPending"
+            :aria-label="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
+            :title="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
+            @click="toggleAudioRecording"
+          >
+            <svg v-if="audioRecording" viewBox="0 0 24 24" aria-hidden="true">
+              <rect class="audio-stop-icon" x="7" y="7" width="10" height="10" rx="1" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" />
+            </svg>
+          </button>
         </form>
       </section>
     </section>

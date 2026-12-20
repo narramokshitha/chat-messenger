@@ -349,7 +349,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .empty-state h2 { margin: 14px 0 6px; color: #2d404d; font-size: 20px; letter-spacing: -0.035em; }
 .empty-state p { max-width: 300px; margin: 0; font-size: 13px; line-height: 1.6; }
 .chat-error { margin: 0 0 12px; border: 1px solid #f4d8dd; border-radius: 10px; padding: 10px 12px; background: #fff5f6; color: #bd4759; font-size: 12px; }
-.composer { position: relative; display: grid; grid-template-columns: 42px 42px minmax(0, 1fr) 46px; align-items: center; gap: 10px; margin: 0 clamp(16px, 3vw, 36px) 20px; padding: 10px 12px; border: 1px solid #e0e6e9; border-radius: 15px; background: white; box-shadow: 0 4px 16px rgba(28, 42, 54, 0.045); transition: border-color 160ms ease, box-shadow 160ms ease; }
+.composer { position: relative; display: grid; grid-template-columns: 42px minmax(0, 1fr) 46px 42px; align-items: center; gap: 10px; margin: 0 clamp(16px, 3vw, 36px) 20px; padding: 10px 12px; border: 1px solid #e0e6e9; border-radius: 15px; background: white; box-shadow: 0 4px 16px rgba(28, 42, 54, 0.045); transition: border-color 160ms ease, box-shadow 160ms ease; }
 .composer:focus-within { border-color: #bfced6; box-shadow: 0 4px 18px rgba(28, 42, 54, 0.065), 0 0 0 3px rgba(66, 102, 125, 0.055); }
 .composer-context { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-left: 2px solid var(--chat-accent); border-radius: 6px; padding: 7px 10px; background: var(--chat-accent-soft); }
 .composer-context > span { min-width: 0; display: grid; gap: 2px; }
@@ -379,7 +379,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .composer > button { width: 42px; height: 42px; border: 0; border-radius: 11px; background: var(--chat-accent); color: white; font-size: 17px; box-shadow: 0 2px 5px color-mix(in srgb, var(--chat-accent), transparent 78%); }
 .composer > button:hover { transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 4px 9px color-mix(in srgb, var(--chat-accent), transparent 72%); }
 .composer > button:disabled { cursor: wait; opacity: 0.7; transform: none; }
-.composer > .audio-record-button { width: 40px; height: 40px; border: 1px solid transparent; background: transparent; color: var(--chat-accent); font-size: 19px; box-shadow: none; }
+.composer > .audio-record-button { width: 40px; height: 40px; border: 1px solid transparent; background: transparent; color: var(--chat-accent); box-shadow: none; }
+.audio-record-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.audio-record-button svg .audio-stop-icon { fill: currentColor; stroke: none; }
 .composer > .audio-record-button:hover:not(:disabled) { border-color: var(--chat-accent-soft); background: var(--chat-accent-soft); box-shadow: none; }
 .composer > .audio-record-button.recording { background: #fff0f1; color: #bd4759; }
 .composer > .audio-record-button.recording:hover:not(:disabled) { border-color: #f0c8ce; background: #ffe8eb; }
@@ -505,7 +507,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   .mobile-message-toolbar-trigger:hover, .message-row.mobile-actions-open .mobile-message-toolbar-trigger { border-color: #bfced6; background: #f3f6f7; color: var(--chat-accent); }
   .message-row.own .mobile-message-toolbar-trigger { order: -1; margin: 0 6px 0 0; }
   .message-row.mobile-actions-open .mobile-message-toolbar-trigger { border-color: #bfced6; background: #f3f6f7; color: var(--chat-accent); font-size: 19px; }
-  .composer { grid-template-columns: 40px 38px minmax(0, 1fr) 44px; gap: 5px; margin: 0 12px max(10px, env(safe-area-inset-bottom)); padding: 8px; }
+  .composer { grid-template-columns: 40px minmax(0, 1fr) 44px 38px; gap: 5px; margin: 0 12px max(10px, env(safe-area-inset-bottom)); padding: 8px; }
   .composer input { height: 46px; padding: 0 12px; }
   .auth-form-panel input, .modal-label input, .people-search input, .composer input { font-size: 16px; }
   .composer > button { width: 44px; height: 44px; }
