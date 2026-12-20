@@ -212,7 +212,7 @@ async function logout() {
 }
 
 async function loadWorkspace() {
-  conversations.value = await api('/api/conversations/')
+  conversations.value = sortConversationsByRecentActivity(await api('/api/conversations/'))
   const active = conversations.value.find(conversation => conversation.id === activeConversation.value?.id)
   if (active) {
     const readStatus = new Map(active.messages.map(message => [message.id, message.is_read]))
@@ -222,6 +222,36 @@ async function loadWorkspace() {
         : message
     ))
   }
+}
+
+function compareMessageActivity(a, b) {
+  return Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id
+}
+
+function sortConversationsByRecentActivity(items) {
+  return [...items].sort((a, b) => {
+    const aLastMessage = a.messages.at(-1)
+    const bLastMessage = b.messages.at(-1)
+    const aActivity = Date.parse(aLastMessage?.created_at || a.created_at) || 0
+    const bActivity = Date.parse(bLastMessage?.created_at || b.created_at) || 0
+    return bActivity - aActivity || (bLastMessage?.id || b.id) - (aLastMessage?.id || a.id)
+  })
+}
+
+function recordConversationActivity(message) {
+  const conversation = conversations.value.find(item => item.id === message.conversation)
+  if (!conversation) return
+
+  const updatedConversation = {
+    ...conversation,
+    messages: [
+      ...conversation.messages.filter(existing => existing.id !== message.id),
+      message,
+    ].sort(compareMessageActivity),
+  }
+  conversations.value = sortConversationsByRecentActivity(
+    conversations.value.map(item => item.id === message.conversation ? updatedConversation : item),
+  )
 }
 
 async function searchUser() {
@@ -578,6 +608,7 @@ function connectSocket(conversationId) {
       return
     }
 
+    recordConversationActivity(message)
     if (messages.value.some(existing => existing.id === message.id)) return
     messages.value.push(message)
     await scrollToBottom()
@@ -760,6 +791,7 @@ async function sendAudioMessage(blob, durationMs, conversationId, replyToId) {
       method: 'POST',
       body: formData,
     })
+    recordConversationActivity(message)
     if (activeConversation.value?.id !== conversationId) return
     if (!messages.value.some(existing => existing.id === message.id)) {
       messages.value.push(message)
@@ -800,10 +832,11 @@ async function sendMessage() {
       if (socket.value?.readyState === WebSocket.OPEN) {
         socket.value.send(JSON.stringify(payload))
       } else {
-        await api(`/api/conversations/${conversationId}/messages/`, {
+        const sentMessage = await api(`/api/conversations/${conversationId}/messages/`, {
           method: 'POST',
           body: JSON.stringify(payload),
         })
+        recordConversationActivity(sentMessage)
         if (activeConversation.value?.id === conversationId) await loadMessages(conversationId)
       }
     }
