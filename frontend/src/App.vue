@@ -53,6 +53,7 @@ const messageSearchSubmitted = ref(false)
 const conversations = ref([])
 const activeConversation = ref(null)
 const mobileChatOpen = ref(false)
+const mobileMessageToolbarId = ref(null)
 const messages = ref([])
 const chatError = ref('')
 const otherUserTyping = ref(false)
@@ -109,14 +110,20 @@ async function refreshCsrfToken() {
 }
 
 async function bootstrap() {
-  await refreshCsrfToken()
   try {
+    await refreshCsrfToken()
     user.value = await api('/api/auth/me/')
-    await loadWorkspace()
-    loadSearchHistory()
-    startRefresh()
   } catch {
     user.value = null
+    return
+  }
+
+  loadSearchHistory()
+  startRefresh()
+  try {
+    await loadWorkspace()
+  } catch (error) {
+    chatError.value = `Couldn't load conversations: ${error.message}`
   }
 }
 
@@ -634,6 +641,13 @@ function toggleReactionPicker(messageId) {
   reactionPickerMessageId.value = reactionPickerMessageId.value === messageId ? null : messageId
 }
 
+function toggleMobileMessageToolbar(messageId) {
+  const isOpen = mobileMessageToolbarId.value === messageId
+  mobileMessageToolbarId.value = isOpen ? null : messageId
+  messageMenuId.value = null
+  reactionPickerMessageId.value = null
+}
+
 async function toggleReaction(message, emoji) {
   try {
     const response = await api(
@@ -662,6 +676,7 @@ watch(activeConversation, (conversation) => {
   reactionPickerMessageId.value = null
   emojiPickerOpen.value = false
   messageMenuId.value = null
+  mobileMessageToolbarId.value = null
   if (editingMessageId.value || replyingTo.value) {
     editingMessageId.value = null
     replyingTo.value = null
@@ -936,6 +951,7 @@ function clearSearchHistory() {
               own: message.sender.id === user.id,
               'group-start': isMessageGroupStart(index),
               'group-end': isMessageGroupEnd(index),
+              'mobile-actions-open': mobileMessageToolbarId === message.id,
             }"
           >
             <div class="message-bubble">
@@ -1015,6 +1031,13 @@ function clearSearchHistory() {
                 </span>
               </small>
             </div>
+            <button
+              type="button"
+              class="mobile-message-toolbar-trigger"
+              :aria-label="`${mobileMessageToolbarId === message.id ? 'Hide' : 'Show'} reactions and actions for message`"
+              :aria-expanded="mobileMessageToolbarId === message.id"
+              @click.stop="toggleMobileMessageToolbar(message.id)"
+            >{{ mobileMessageToolbarId === message.id ? '×' : '···' }}</button>
           </div>
           <div
             v-if="otherUserTyping"

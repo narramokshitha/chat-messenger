@@ -3,12 +3,28 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
 
+from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
 from .consumers import ChatConsumer
 from .models import Conversation, Message, MessageReaction
+
+
+class SessionCookieTests(TestCase):
+    def test_login_sets_a_persistent_httponly_session_cookie(self):
+        User.objects.create_user(username="alice", password="password")
+        response = self.client.post(
+            "/api/auth/login/",
+            data=json.dumps({"username": "alice", "password": "password"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        session_cookie = response.cookies[settings.SESSION_COOKIE_NAME]
+        self.assertEqual(int(session_cookie["max-age"]), settings.SESSION_COOKIE_AGE)
+        self.assertTrue(session_cookie["httponly"])
 
 
 @override_settings(CSRF_TRUSTED_ORIGINS=["https://frontend.example"])
