@@ -8,7 +8,7 @@ from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
 from .consumers import ChatConsumer
-from .models import Conversation, Message
+from .models import Conversation, Message, MessageReaction
 
 
 @override_settings(CSRF_TRUSTED_ORIGINS=["https://frontend.example"])
@@ -61,6 +61,69 @@ class MessageApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["content"], "Hello")
         self.assertEqual(response.json()[0]["sender"]["id"], sender.id)
+
+
+class MessageReactionApiTests(TestCase):
+    def setUp(self):
+        self.sender = User.objects.create_user(username="alice", password="password")
+        self.recipient = User.objects.create_user(username="bob", password="password")
+        self.outsider = User.objects.create_user(username="eve", password="password")
+        self.conversation = Conversation.objects.create()
+        self.conversation.members.add(self.sender, self.recipient)
+        self.message = Message.objects.create(
+            conversation=self.conversation,
+            sender=self.sender,
+            content="Hello",
+        )
+        self.sender_client = Client()
+        self.sender_client.force_login(self.sender)
+
+    def react(self, client, emoji):
+        return client.post(
+            f"/api/conversations/{self.conversation.id}/messages/{self.message.id}/reactions/",
+            data=json.dumps({"emoji": emoji}),
+            content_type="application/json",
+        )
+
+    def test_member_can_add_change_and_toggle_off_their_reaction(self):
+        response = self.react(self.sender_client, "❤️")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["reactions"], [{
+            "emoji": "❤️",
+            "count": 1,
+            "user_ids": [self.sender.id],
+            "reacted_by_me": True,
+        }])
+
+        response = self.react(self.sender_client, "👍")
+        self.assertEqual(response.json()["reactions"][0]["emoji"], "👍")
+        self.assertEqual(MessageReaction.objects.filter(message=self.message).count(), 1)
+
+        response = self.react(self.sender_client, "👍")
+        self.assertEqual(response.json()["reactions"], [])
+        self.assertFalse(MessageReaction.objects.filter(message=self.message).exists())
+
+    def test_reaction_summary_marks_the_current_user(self):
+        self.react(self.sender_client, "😂")
+        recipient_client = Client()
+        recipient_client.force_login(self.recipient)
+
+        response = recipient_client.get(f"/api/conversations/{self.conversation.id}/messages/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()[0]["reactions"][0]["reacted_by_me"])
+
+    def test_non_member_cannot_react_and_unsupported_emoji_is_rejected(self):
+        outsider_client = Client()
+        outsider_client.force_login(self.outsider)
+
+        response = self.react(outsider_client, "❤️")
+        self.assertEqual(response.status_code, 404)
+
+        response = self.react(self.sender_client, "💥")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(MessageReaction.objects.filter(message=self.message).exists())
 
 
 class UnreadMessageApiTests(TestCase):
@@ -140,6 +203,20 @@ class TypingConsumerTests(IsolatedAsyncioTestCase):
 
         consumer.send.assert_awaited_once_with(
             text_data=json.dumps({"type": "typing", "user_id": 7}),
+        )
+
+    async def test_reaction_events_are_sent_to_the_websocket(self):
+        consumer = ChatConsumer()
+        consumer.send = AsyncMock()
+        event = {
+            "message_id": 3,
+            "reactions": [{"emoji": "❤️", "count": 1, "user_ids": [7]}],
+        }
+
+        await consumer.chat_reactions(event)
+
+        consumer.send.assert_awaited_once_with(
+            text_data=json.dumps({"type": "reaction", **event}),
         )
 
 

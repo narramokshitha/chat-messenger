@@ -1,3 +1,5 @@
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.db.models import Max
@@ -8,7 +10,13 @@ from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Conversation, ConversationReadState, Message
+from .models import (
+    SUPPORTED_REACTIONS,
+    Conversation,
+    ConversationReadState,
+    Message,
+    MessageReaction,
+)
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
 
 
@@ -67,7 +75,11 @@ class ConversationViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Conversation.objects.filter(members=self.request.user).distinct()
+        return (
+            Conversation.objects.filter(members=self.request.user)
+            .prefetch_related("members", "messages__sender", "messages__reactions__user")
+            .distinct()
+        )
 
     def perform_create(self, serializer):
         conversation = serializer.save()
@@ -95,6 +107,11 @@ class ConversationViewSet(viewsets.ModelViewSet):
         if conversation is None:
             conversation = Conversation.objects.create()
             conversation.members.add(request.user, other)
+        conversation = Conversation.objects.prefetch_related(
+            "members",
+            "messages__sender",
+            "messages__reactions__user",
+        ).get(pk=conversation.pk)
         return Response(ConversationSerializer(conversation, context={"request": request}).data)
 
 
@@ -104,7 +121,11 @@ class MessageViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         conversation_id = self.kwargs.get("conversation_pk")
-        return Message.objects.filter(conversation_id=conversation_id, conversation__members=self.request.user).select_related("sender")
+        return (
+            Message.objects.filter(conversation_id=conversation_id, conversation__members=self.request.user)
+            .select_related("sender")
+            .prefetch_related("reactions__user")
+        )
 
     def perform_create(self, serializer):
         conversation = Conversation.objects.get(id=self.kwargs["conversation_pk"], members=self.request.user)
@@ -125,6 +146,41 @@ class MessageViewSet(viewsets.ModelViewSet):
             last_read_message_id__lt=last_read_message_id,
         ).update(last_read_message_id=last_read_message_id)
         return Response(status=204)
+
+
+@api_view(["POST"])
+def message_reactions(request, conversation_pk, message_pk):
+    message = get_object_or_404(
+        Message.objects.filter(conversation__members=request.user),
+        pk=message_pk,
+        conversation_id=conversation_pk,
+    )
+    emoji = request.data.get("emoji")
+    if not isinstance(emoji, str) or emoji not in SUPPORTED_REACTIONS:
+        return Response({"detail": "Choose a supported reaction."}, status=400)
+
+    reaction, created = MessageReaction.objects.get_or_create(
+        message=message,
+        user=request.user,
+        defaults={"emoji": emoji},
+    )
+    if not created:
+        if reaction.emoji == emoji:
+            reaction.delete()
+        else:
+            reaction.emoji = emoji
+            reaction.save(update_fields=["emoji"])
+
+    reactions = MessageSerializer(message, context={"request": request}).data["reactions"]
+    async_to_sync(get_channel_layer().group_send)(
+        f"chat_{conversation_pk}",
+        {
+            "type": "chat.reactions",
+            "message_id": message.id,
+            "reactions": reactions,
+        },
+    )
+    return Response({"reactions": reactions})
 
 
 @api_view(["GET"])

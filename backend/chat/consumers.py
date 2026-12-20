@@ -39,6 +39,15 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def chat_message(self, event):
         await self.send(text_data=json.dumps(event["message"]))
 
+    async def chat_reactions(self, event):
+        await self.send(
+            text_data=json.dumps({
+                "type": "reaction",
+                "message_id": event["message_id"],
+                "reactions": event["reactions"],
+            })
+        )
+
     @database_sync_to_async
     def is_member(self):
         return Conversation.objects.filter(id=self.conversation_id, members=self.scope["user"]).exists()
@@ -47,4 +56,4 @@ class ChatConsumer(AsyncWebsocketConsumer):
     def create_message(self, content):
         conversation = Conversation.objects.get(id=self.conversation_id)
         message = Message.objects.create(conversation=conversation, sender=self.scope["user"], content=content)
-        return {"id": message.id, "conversation": conversation.id, "sender": {"id": message.sender.id, "username": message.sender.username, "first_name": message.sender.first_name, "last_name": message.sender.last_name}, "content": message.content, "created_at": message.created_at.isoformat()}
+        return {"id": message.id, "conversation": conversation.id, "sender": {"id": message.sender.id, "username": message.sender.username, "first_name": message.sender.first_name, "last_name": message.sender.last_name}, "content": message.content, "created_at": message.created_at.isoformat(), "reactions": []}

@@ -1,5 +1,6 @@
 from django.contrib.auth.models import User
 from rest_framework import serializers
+
 from .models import Conversation, ConversationReadState, Message
 
 class UserSerializer(serializers.ModelSerializer):
@@ -10,11 +11,28 @@ class UserSerializer(serializers.ModelSerializer):
 class MessageSerializer(serializers.ModelSerializer):
     sender = UserSerializer(read_only=True)
     is_read = serializers.SerializerMethodField()
+    reactions = serializers.SerializerMethodField()
 
     class Meta:
         model = Message
-        fields = ["id", "conversation", "sender", "content", "created_at", "is_read"]
-        read_only_fields = ["id", "conversation", "sender", "created_at", "is_read"]
+        fields = ["id", "conversation", "sender", "content", "created_at", "is_read", "reactions"]
+        read_only_fields = ["id", "conversation", "sender", "created_at", "is_read", "reactions"]
+
+    def get_reactions(self, obj):
+        request = self.context.get("request")
+        user_id = request.user.id if request is not None and request.user.is_authenticated else None
+        grouped = {}
+        for reaction in obj.reactions.all():
+            summary = grouped.setdefault(
+                reaction.emoji,
+                {"emoji": reaction.emoji, "count": 0, "user_ids": []},
+            )
+            summary["count"] += 1
+            summary["user_ids"].append(reaction.user_id)
+        return [
+            {**summary, "reacted_by_me": user_id in summary["user_ids"]}
+            for summary in grouped.values()
+        ]
 
     def get_is_read(self, obj):
         request = self.context.get("request")

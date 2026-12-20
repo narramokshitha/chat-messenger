@@ -3,6 +3,28 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 const RAILWAY_API_URL = "https://accurate-harmony-production-56114fa0.up.railway.app"
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
+const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
+const CHAT_THEMES = [
+  { id: "classic", label: "Classic" },
+  { id: "sunset", label: "Sunset" },
+  { id: "ocean", label: "Ocean" },
+  { id: "meadow", label: "Meadow" },
+]
+const ICEBREAKERS = [
+  "What tiny thing made you smile today?",
+  "If we could teleport anywhere for dinner, where would you go?",
+  "What song matches your mood right now?",
+  "What are you looking forward to this week?",
+  "Which fictional world would you visit for a day?",
+  "What is a small thing you wish you had more time for?",
+  "What is your ideal slow weekend?",
+  "What is a favorite memory you would happily relive?",
+  "What new skill would you learn if you could pick it up instantly?",
+  "What is the best thing you have eaten recently?",
+  "Which place nearby should we explore together?",
+  "What is a movie you can watch over and over?",
+]
+const dailyIcebreakerDate = ref(new Date().toISOString().slice(0, 10))
 
 const API = import.meta.env.VITE_API_URL || (
   window.location.protocol === "https:" ? RAILWAY_API_URL : `http://${window.location.hostname}:8000`
@@ -48,6 +70,10 @@ const messageText = ref('')
 const socket = ref(null)
 const messagesElement = ref(null)
 const openMenuId = ref(null)
+const reactionPickerMessageId = ref(null)
+const chatTheme = ref("classic")
+const icebreakerOpen = ref(false)
+const composerInput = ref(null)
 let refreshTimer = null
 let typingTimer = null
 let lastTypingSentAt = 0
@@ -234,6 +260,17 @@ function connectSocket(conversationId) {
       return
     }
 
+    if (message.type === 'reaction') {
+      const target = messages.value.find(item => item.id === message.message_id)
+      if (target) {
+        target.reactions = message.reactions.map(reaction => ({
+          ...reaction,
+          reacted_by_me: reaction.user_ids.includes(user.value.id),
+        }))
+      }
+      return
+    }
+
     messages.value.push(message)
     await scrollToBottom()
     await markConversationRead(message.conversation)
@@ -293,15 +330,83 @@ function conversationName(conversation) {
   return names.join(', ') || 'Chat'
 }
 
+function themeStorageKey(conversationId) {
+  return `chathub-theme:${user.value?.id || 'anonymous'}:${conversationId}`
+}
+
+function loadChatTheme(conversationId) {
+  try {
+    const savedTheme = localStorage.getItem(themeStorageKey(conversationId))
+    return CHAT_THEMES.some(theme => theme.id === savedTheme) ? savedTheme : "classic"
+  } catch {
+    return "classic"
+  }
+}
+
+function cycleChatTheme() {
+  const currentIndex = CHAT_THEMES.findIndex(theme => theme.id === chatTheme.value)
+  chatTheme.value = CHAT_THEMES[(currentIndex + 1) % CHAT_THEMES.length].id
+  if (!activeConversation.value) return
+
+  try {
+    localStorage.setItem(themeStorageKey(activeConversation.value.id), chatTheme.value)
+  } catch (error) {
+    chatError.value = `Couldn't save chat theme: ${error.message}`
+  }
+}
+
+function toggleReactionPicker(messageId) {
+  reactionPickerMessageId.value = reactionPickerMessageId.value === messageId ? null : messageId
+}
+
+async function toggleReaction(message, emoji) {
+  try {
+    const response = await api(
+      `/api/conversations/${message.conversation}/messages/${message.id}/reactions/`,
+      { method: "POST", body: JSON.stringify({ emoji }) },
+    )
+    message.reactions = response.reactions
+    reactionPickerMessageId.value = null
+    chatError.value = ""
+  } catch (error) {
+    chatError.value = `Couldn't update reaction: ${error.message}`
+  }
+}
+
+async function useDailyIcebreaker() {
+  const draft = messageText.value.trimEnd()
+  messageText.value = draft ? `${draft}\n${dailyIcebreaker.value}` : dailyIcebreaker.value
+  icebreakerOpen.value = false
+  await nextTick()
+  composerInput.value?.focus()
+}
+
 const activeName = computed(() =>
   activeConversation.value ? conversationName(activeConversation.value) : 'Select a conversation',
 )
+const activeThemeLabel = computed(() =>
+  CHAT_THEMES.find(theme => theme.id === chatTheme.value)?.label || "Classic",
+)
+const dailyIcebreaker = computed(() => {
+  if (!activeConversation.value) return ""
+  const seed = `${activeConversation.value.id}:${dailyIcebreakerDate.value}`
+    .split("")
+    .reduce((total, character) => total + character.charCodeAt(0), 0)
+  return ICEBREAKERS[seed % ICEBREAKERS.length]
+})
 const lastOutgoingMessageId = computed(() =>
   messages.value.filter(message => message.sender.id === user.value?.id).at(-1)?.id,
 )
 
 watch(activeConversation, (conversation) => {
-  if (conversation) document.title = `${conversationName(conversation)} — Chat Messenger`
+  reactionPickerMessageId.value = null
+  icebreakerOpen.value = false
+  if (conversation) {
+    document.title = `${conversationName(conversation)} — Chat Messenger`
+    chatTheme.value = loadChatTheme(conversation.id)
+  } else {
+    chatTheme.value = "classic"
+  }
 })
 
 onBeforeUnmount(() => {
@@ -315,6 +420,8 @@ bootstrap()
 
 async function refreshWorkspace() {
   if (!user.value) return
+  const today = new Date().toISOString().slice(0, 10)
+  if (dailyIcebreakerDate.value !== today) dailyIcebreakerDate.value = today
   try {
     await loadWorkspace()
     await refreshActiveMessages()
@@ -389,7 +496,7 @@ function rememberSearch(person) {
       <aside class="sidebar">
         <header class="sidebar-header">
           <div><span class="brand-mark small">C</span><strong>Chat Messenger</strong></div>
-          <button class="icon-button" title="Sign out" @click="logout">↪</button>
+          <button class="logout-button" type="button" @click="logout">Log out</button>
         </header>
 
         <div class="profile"><span class="avatar">{{ user.username.slice(0, 1).toUpperCase() }}</span><strong>{{ user.username }}</strong></div>
@@ -458,12 +565,37 @@ function rememberSearch(person) {
         </div>
       </aside>
 
-      <section class="chat-panel">
+      <section class="chat-panel" :class="`theme-${chatTheme}`">
         <header class="chat-header">
           <button class="mobile-back-button" aria-label="Back to chats" @click="mobileChatOpen = false">←</button>
           <div class="avatar">{{ activeName.slice(0, 1).toUpperCase() }}</div>
-          <div><strong>{{ activeName }}</strong><small>Direct message</small></div>
+          <div class="chat-title"><strong>{{ activeName }}</strong><small>Direct message</small></div>
+          <div class="chat-header-actions">
+            <button
+              class="theme-button"
+              type="button"
+              :title="`Chat theme: ${activeThemeLabel}`"
+              :aria-label="`Change chat theme. Current theme: ${activeThemeLabel}`"
+              :disabled="!activeConversation"
+              @click="cycleChatTheme"
+            >◐</button>
+            <button
+              class="icebreaker-button"
+              type="button"
+              title="Daily icebreaker"
+              aria-label="Show daily icebreaker"
+              :aria-expanded="icebreakerOpen"
+              :disabled="!activeConversation"
+              @click="icebreakerOpen = !icebreakerOpen"
+            >✦</button>
+          </div>
         </header>
+
+        <aside v-if="icebreakerOpen && activeConversation" class="icebreaker-popover">
+          <small>Today's icebreaker</small>
+          <p>{{ dailyIcebreaker }}</p>
+          <button type="button" @click="useDailyIcebreaker">Use this question</button>
+        </aside>
 
         <div ref="messagesElement" class="messages">
           <p v-if="chatError" class="chat-error" role="alert">{{ chatError }}</p>
@@ -485,6 +617,42 @@ function rememberSearch(person) {
               <small v-if="message.id === lastOutgoingMessageId" class="message-status">
                 {{ message.is_read ? 'Seen' : 'Sent' }}
               </small>
+              <div v-if="message.reactions?.length" class="message-reactions">
+                <button
+                  v-for="reaction in message.reactions"
+                  :key="reaction.emoji"
+                  type="button"
+                  class="message-reaction"
+                  :class="{ selected: reaction.reacted_by_me }"
+                  :aria-label="`${reaction.emoji}, ${reaction.count} reactions${reaction.reacted_by_me ? ', yours' : ''}`"
+                  @click="toggleReaction(message, reaction.emoji)"
+                >
+                  <span>{{ reaction.emoji }}</span><span>{{ reaction.count }}</span>
+                </button>
+              </div>
+              <div class="reaction-tools">
+                <button
+                  type="button"
+                  class="reaction-trigger"
+                  :aria-label="`Add a reaction to ${message.sender.username}'s message`"
+                  :aria-expanded="reactionPickerMessageId === message.id"
+                  @click="toggleReactionPicker(message.id)"
+                >☺</button>
+                <div
+                  v-if="reactionPickerMessageId === message.id"
+                  class="reaction-picker"
+                  role="group"
+                  aria-label="Choose a reaction"
+                >
+                  <button
+                    v-for="emoji in REACTION_EMOJIS"
+                    :key="emoji"
+                    type="button"
+                    :aria-label="`React with ${emoji}`"
+                    @click="toggleReaction(message, emoji)"
+                  >{{ emoji }}</button>
+                </div>
+              </div>
             </div>
           </div>
           <div
@@ -500,7 +668,7 @@ function rememberSearch(person) {
         </div>
 
         <form v-if="activeConversation" class="composer" @submit.prevent="sendMessage">
-          <input v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator($event.target.value)" />
+          <input ref="composerInput" v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator($event.target.value)" />
           <button type="submit" aria-label="Send message">➤</button>
         </form>
       </section>
