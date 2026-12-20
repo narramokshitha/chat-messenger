@@ -1,6 +1,7 @@
 import io
 import re
 import warnings
+import traceback
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -325,12 +326,14 @@ def push_status(request):
             result["detail"] = result["error"] or "Test notification could not be delivered."
         return Response(result, status=status_code)
     except Exception as error:
+        exact_trace = traceback.format_exc().strip().splitlines()
+        exact_error = exact_trace[-1] if exact_trace else f"{type(error).__name__}: {error}"
         return Response({
             "delivered": 0,
             "failed": 1,
             "removed": 0,
             "error": f"Push test crashed: {type(error).__name__}.",
-            "detail": f"Push test crashed: {type(error).__name__}.",
+            "detail": exact_error,
         }, status=200)
 
 
