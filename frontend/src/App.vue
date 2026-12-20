@@ -213,6 +213,10 @@ async function enablePushNotifications() {
     throw new Error('On iPhone or iPad, add ChatHub to your Home Screen before enabling notifications.')
   }
 
+  if (Notification.permission === 'denied') {
+    throw new Error('Notifications are blocked. Open Chrome notification settings for this site and allow Notifications.')
+  }
+
   const permission = Notification.permission === 'granted'
     ? 'granted'
     : await Notification.requestPermission()
