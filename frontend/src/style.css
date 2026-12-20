@@ -157,7 +157,7 @@ button { cursor: pointer; }
 .chat-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-header small { color: #99a3b2; margin-top: 2px; }
 .chat-header-actions { display: flex; flex: 0 0 auto; gap: 4px; }
-.theme-button, .icebreaker-button {
+.theme-button {
   width: 36px;
   height: 36px;
   display: grid;
@@ -168,30 +168,8 @@ button { cursor: pointer; }
   color: var(--chat-accent);
   font-size: 19px;
 }
-.theme-button:hover, .icebreaker-button:hover { background: var(--chat-accent-soft); }
-.theme-button:disabled, .icebreaker-button:disabled { cursor: default; opacity: 0.45; }
-.icebreaker-popover {
-  position: absolute;
-  z-index: 5;
-  top: 62px;
-  right: 12px;
-  width: min(330px, calc(100% - 24px));
-  padding: 16px;
-  border: 1px solid #e1e5ec;
-  border-radius: 14px;
-  background: white;
-  box-shadow: 0 12px 32px rgba(51, 69, 105, 0.18);
-}
-.icebreaker-popover small { color: var(--chat-accent); font-weight: 800; }
-.icebreaker-popover p { margin: 8px 0 12px; color: #3c4655; }
-.icebreaker-popover button {
-  border: 0;
-  border-radius: 8px;
-  padding: 8px 11px;
-  background: var(--chat-accent);
-  color: white;
-  font-weight: 700;
-}
+.theme-button:hover { background: var(--chat-accent-soft); }
+.theme-button:disabled { cursor: default; opacity: 0.45; }
 .mobile-back-button { display: none; }
 .messages { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 28px 28px 16px; background: linear-gradient(180deg, #fff 0%, #fdfdfe 100%); }
 .message-row { display: flex; margin: 8px 0; }

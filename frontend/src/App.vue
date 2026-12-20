@@ -10,21 +10,6 @@ const CHAT_THEMES = [
   { id: "ocean", label: "Ocean" },
   { id: "meadow", label: "Meadow" },
 ]
-const ICEBREAKERS = [
-  "What tiny thing made you smile today?",
-  "If we could teleport anywhere for dinner, where would you go?",
-  "What song matches your mood right now?",
-  "What are you looking forward to this week?",
-  "Which fictional world would you visit for a day?",
-  "What is a small thing you wish you had more time for?",
-  "What is your ideal slow weekend?",
-  "What is a favorite memory you would happily relive?",
-  "What new skill would you learn if you could pick it up instantly?",
-  "What is the best thing you have eaten recently?",
-  "Which place nearby should we explore together?",
-  "What is a movie you can watch over and over?",
-]
-const dailyIcebreakerDate = ref(new Date().toISOString().slice(0, 10))
 
 const API = import.meta.env.VITE_API_URL || (
   window.location.protocol === "https:" ? RAILWAY_API_URL : `http://${window.location.hostname}:8000`
@@ -72,8 +57,6 @@ const messagesElement = ref(null)
 const openMenuId = ref(null)
 const reactionPickerMessageId = ref(null)
 const chatTheme = ref("classic")
-const icebreakerOpen = ref(false)
-const composerInput = ref(null)
 let refreshTimer = null
 let typingTimer = null
 let lastTypingSentAt = 0
@@ -373,34 +356,18 @@ async function toggleReaction(message, emoji) {
   }
 }
 
-async function useDailyIcebreaker() {
-  const draft = messageText.value.trimEnd()
-  messageText.value = draft ? `${draft}\n${dailyIcebreaker.value}` : dailyIcebreaker.value
-  icebreakerOpen.value = false
-  await nextTick()
-  composerInput.value?.focus()
-}
-
 const activeName = computed(() =>
   activeConversation.value ? conversationName(activeConversation.value) : 'Select a conversation',
 )
 const activeThemeLabel = computed(() =>
   CHAT_THEMES.find(theme => theme.id === chatTheme.value)?.label || "Classic",
 )
-const dailyIcebreaker = computed(() => {
-  if (!activeConversation.value) return ""
-  const seed = `${activeConversation.value.id}:${dailyIcebreakerDate.value}`
-    .split("")
-    .reduce((total, character) => total + character.charCodeAt(0), 0)
-  return ICEBREAKERS[seed % ICEBREAKERS.length]
-})
 const lastOutgoingMessageId = computed(() =>
   messages.value.filter(message => message.sender.id === user.value?.id).at(-1)?.id,
 )
 
 watch(activeConversation, (conversation) => {
   reactionPickerMessageId.value = null
-  icebreakerOpen.value = false
   if (conversation) {
     document.title = `${conversationName(conversation)} — Chat Messenger`
     chatTheme.value = loadChatTheme(conversation.id)
@@ -420,8 +387,6 @@ bootstrap()
 
 async function refreshWorkspace() {
   if (!user.value) return
-  const today = new Date().toISOString().slice(0, 10)
-  if (dailyIcebreakerDate.value !== today) dailyIcebreakerDate.value = today
   try {
     await loadWorkspace()
     await refreshActiveMessages()
@@ -579,23 +544,8 @@ function rememberSearch(person) {
               :disabled="!activeConversation"
               @click="cycleChatTheme"
             >◐</button>
-            <button
-              class="icebreaker-button"
-              type="button"
-              title="Daily icebreaker"
-              aria-label="Show daily icebreaker"
-              :aria-expanded="icebreakerOpen"
-              :disabled="!activeConversation"
-              @click="icebreakerOpen = !icebreakerOpen"
-            >✦</button>
           </div>
         </header>
-
-        <aside v-if="icebreakerOpen && activeConversation" class="icebreaker-popover">
-          <small>Today's icebreaker</small>
-          <p>{{ dailyIcebreaker }}</p>
-          <button type="button" @click="useDailyIcebreaker">Use this question</button>
-        </aside>
 
         <div ref="messagesElement" class="messages">
           <p v-if="chatError" class="chat-error" role="alert">{{ chatError }}</p>
@@ -668,7 +618,7 @@ function rememberSearch(person) {
         </div>
 
         <form v-if="activeConversation" class="composer" @submit.prevent="sendMessage">
-          <input ref="composerInput" v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator($event.target.value)" />
+          <input v-model="messageText" placeholder="Write a message" autocomplete="off" @input="sendTypingIndicator($event.target.value)" />
           <button type="submit" aria-label="Send message">➤</button>
         </form>
       </section>
