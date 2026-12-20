@@ -13,6 +13,7 @@ self.addEventListener('push', event => {
       badge: '/favicon.svg',
       tag: payload.tag || 'chat-message',
       renotify: true,
+      requireInteraction: String(payload.title || '').toLowerCase().includes('incoming'),
       data: { url: payload.url || '/' },
     })
   })())

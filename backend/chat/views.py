@@ -35,7 +35,7 @@ from .models import (
     UserAvatar,
     UserPresence,
 )
-from .push_notifications import send_message_notifications
+from .push_notifications import send_message_notifications, send_payload_to_subscriptions
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
 
 
@@ -290,6 +290,37 @@ def push_subscriptions(request):
         subscription.auth = auth
         subscription.save(update_fields=["p256dh", "auth", "updated_at"])
     return Response(status=201)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def push_status(request):
+    subscriptions = PushSubscription.objects.filter(user=request.user)
+    if request.method == "GET":
+        return Response({
+            "configured": bool(settings.VAPID_PUBLIC_KEY and settings.VAPID_PRIVATE_KEY),
+            "subscription_count": subscriptions.count(),
+        })
+
+    if not subscriptions.exists():
+        return Response({
+            "delivered": 0,
+            "failed": 0,
+            "removed": 0,
+            "error": "No push subscription is registered for this account.",
+        }, status=404)
+
+    result = send_payload_to_subscriptions(
+        subscriptions,
+        json.dumps({
+            "title": "Notifications enabled",
+            "body": "ChatHub push notifications are working.",
+            "tag": "notification-test",
+            "url": "/",
+        }),
+    )
+    status_code = 200 if result["delivered"] > 0 and result["failed"] == 0 else 502
+    return Response(result, status=status_code)
 
 
 @api_view(["GET"])

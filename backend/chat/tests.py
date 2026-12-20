@@ -112,6 +112,27 @@ class PushSubscriptionApiTests(TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertTrue(PushSubscription.objects.filter(pk=subscription.pk).exists())
 
+    @override_settings(VAPID_PUBLIC_KEY="public-key", VAPID_PRIVATE_KEY="private-key")
+    def test_push_status_reports_registered_subscription_count(self):
+        PushSubscription.objects.create(
+            user=self.alice,
+            endpoint="https://fcm.googleapis.com/fcm/send/alice",
+            p256dh="A" * 87,
+            auth="B" * 22,
+        )
+
+        response = self.alice_client.get("/api/push/status/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["configured"])
+        self.assertEqual(response.json()["subscription_count"], 1)
+
+    @override_settings(VAPID_PUBLIC_KEY="public-key", VAPID_PRIVATE_KEY="private-key")
+    def test_push_test_reports_missing_subscription(self):
+        response = self.alice_client.post("/api/push/status/")
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("No push subscription", response.json()["error"])
+
 
 class PushDeliveryTests(TestCase):
     @override_settings(

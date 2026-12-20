@@ -31,7 +31,7 @@ def send_call_notifications(conversation_id, sender_id, call_kind):
         .exclude(user_id=sender_id)
         .distinct()
     )
-    send_payload_to_subscriptions(subscriptions, payload)
+    return send_payload_to_subscriptions(subscriptions, payload)
 
 
 def send_message_notifications(conversation_id, sender_id, content):
@@ -57,13 +57,17 @@ def send_message_notifications(conversation_id, sender_id, content):
         .exclude(user_id=sender_id)
         .distinct()
     )
-    send_payload_to_subscriptions(subscriptions, payload)
+    return send_payload_to_subscriptions(subscriptions, payload)
 
 
 def send_payload_to_subscriptions(subscriptions, payload):
     if not settings.VAPID_PUBLIC_KEY or not settings.VAPID_PRIVATE_KEY:
-        return
+        return {"delivered": 0, "failed": 0, "removed": 0, "error": "Push notifications are not configured."}
 
+    delivered = 0
+    failed = 0
+    removed = 0
+    last_error = None
     for subscription in subscriptions:
         try:
             webpush(
@@ -80,19 +84,31 @@ def send_payload_to_subscriptions(subscriptions, payload):
                 ttl=3600,
                 timeout=5,
             )
+            delivered += 1
         except WebPushException as error:
             status_code = error.response.status_code if error.response is not None else None
             if status_code in (404, 410):
                 subscription.delete()
+                removed += 1
             else:
+                failed += 1
+                last_error = f"Push delivery failed with HTTP {status_code or 'unknown'}."
                 logger.warning(
                     "Push delivery failed for subscription %s (HTTP %s).",
                     subscription.pk,
                     status_code or "unknown",
                 )
         except (RequestException, ValueError) as error:
+            failed += 1
+            last_error = f"Push delivery failed: {type(error).__name__}."
             logger.warning(
                 "Push delivery failed for subscription %s (%s).",
                 subscription.pk,
                 type(error).__name__,
             )
+    return {
+        "delivered": delivered,
+        "failed": failed,
+        "removed": removed,
+        "error": last_error,
+    }
