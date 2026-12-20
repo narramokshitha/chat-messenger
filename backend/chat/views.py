@@ -1,6 +1,9 @@
+import io
+import warnings
 from datetime import timedelta
 
 import emoji as emoji_utils
+from PIL import Image, ImageOps, UnidentifiedImageError
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
@@ -8,6 +11,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.contrib.auth.models import User
 from django.db.models import Max, Prefetch
+from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -22,6 +26,7 @@ from .models import (
     ConversationReadState,
     Message,
     MessageReaction,
+    UserAvatar,
     UserPresence,
 )
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
@@ -119,6 +124,65 @@ def update_profile(request):
     if password_changed:
         update_session_auth_hash(request, user)
     return Response(UserSerializer(user).data)
+
+
+@api_view(["PUT", "DELETE"])
+@permission_classes([IsAuthenticated])
+def update_avatar(request):
+    if request.method == "DELETE":
+        UserAvatar.objects.filter(user=request.user).delete()
+        return Response(UserSerializer(request.user).data)
+
+    upload = request.FILES.get("avatar")
+    if upload is None:
+        return Response({"detail": "Choose an image to upload."}, status=400)
+    if upload.size > 5 * 1024 * 1024:
+        return Response({"detail": "Image must be 5 MB or smaller."}, status=400)
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            image = Image.open(upload)
+            if image.format not in {"JPEG", "PNG", "WEBP"}:
+                return Response({"detail": "Upload a JPEG, PNG, or WebP image."}, status=400)
+            if image.width * image.height > 20_000_000:
+                return Response({"detail": "Image dimensions must be 20 megapixels or smaller."}, status=400)
+            if getattr(image, "n_frames", 1) != 1:
+                return Response({"detail": "Animated images are not supported."}, status=400)
+            image.verify()
+            upload.seek(0)
+            image = ImageOps.exif_transpose(Image.open(upload))
+            image.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            if image.mode in {"RGBA", "LA"} or "transparency" in image.info:
+                rgba = image.convert("RGBA")
+                background = Image.new("RGB", rgba.size, "white")
+                background.paste(rgba, mask=rgba.getchannel("A"))
+                image = background
+            else:
+                image = image.convert("RGB")
+            output = io.BytesIO()
+            image.save(output, format="JPEG", quality=85, optimize=True)
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        return Response({"detail": "The selected file is not a valid supported image."}, status=400)
+
+    image_data = output.getvalue()
+    if len(image_data) > 1024 * 1024:
+        return Response({"detail": "The processed image is too large. Choose a simpler image."}, status=400)
+
+    UserAvatar.objects.update_or_create(
+        user=request.user,
+        defaults={"image_data": image_data},
+    )
+    return Response(UserSerializer(request.user).data)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def get_user_avatar(request, user_pk):
+    avatar = get_object_or_404(UserAvatar, user_id=user_pk)
+    response = HttpResponse(bytes(avatar.image_data), content_type="image/jpeg")
+    response["Cache-Control"] = "private, max-age=300"
+    return response
 
 
 @api_view(["POST"])

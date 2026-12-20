@@ -74,9 +74,12 @@ const composerInput = ref(null)
 const profileDialogOpen = ref(false)
 const profileName = ref('')
 const profileError = ref('')
+const avatarFile = ref(null)
+const avatarPreviewUrl = ref('')
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
+const passwordChangeOpen = ref(false)
 let composerSelectionStart = 0
 let composerSelectionEnd = 0
 let refreshTimer = null
@@ -93,7 +96,10 @@ function getCookie(name) {
 }
 
 async function api(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) }
+  const headers = {
+    ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(options.headers || {}),
+  }
   const method = options.method || 'GET'
   if (method !== 'GET') {
     headers['X-CSRFToken'] = csrfToken.value || getCookie('csrftoken')
@@ -155,6 +161,7 @@ async function submitAuth() {
 async function logout() {
   await api('/api/auth/logout/', { method: 'POST' })
   closeSocket()
+  closeProfileDialog()
   user.value = null
   mobileChatOpen.value = false
   conversations.value = []
@@ -175,7 +182,6 @@ async function logout() {
   editingMessageId.value = null
   messageMenuId.value = null
   deleteMessageTarget.value = null
-  profileDialogOpen.value = false
   clearInterval(refreshTimer)
   clearInterval(presenceTimer)
   activePresence.value = null
@@ -260,18 +266,98 @@ async function openSearchResult(message) {
 function openProfileDialog() {
   profileName.value = displayName(user.value)
   profileError.value = ''
+  clearAvatarSelection()
   currentPassword.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
+  passwordChangeOpen.value = false
   profileDialogOpen.value = true
 }
 
 function closeProfileDialog() {
   profileDialogOpen.value = false
+  clearAvatarSelection()
   currentPassword.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
+  passwordChangeOpen.value = false
   profileError.value = ''
+}
+
+function togglePasswordChange() {
+  passwordChangeOpen.value = !passwordChangeOpen.value
+  if (!passwordChangeOpen.value) {
+    currentPassword.value = ''
+    newPassword.value = ''
+    confirmPassword.value = ''
+  }
+  profileError.value = ''
+}
+
+function clearAvatarSelection() {
+  if (avatarPreviewUrl.value) URL.revokeObjectURL(avatarPreviewUrl.value)
+  avatarFile.value = null
+  avatarPreviewUrl.value = ''
+}
+
+function selectAvatar(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  if (file.size > 5 * 1024 * 1024) {
+    profileError.value = 'Image must be 5 MB or smaller.'
+    event.target.value = ''
+    return
+  }
+  if (file.type && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    profileError.value = 'Choose a JPEG, PNG, or WebP image.'
+    event.target.value = ''
+    return
+  }
+  profileError.value = ''
+  clearAvatarSelection()
+  avatarFile.value = file
+  avatarPreviewUrl.value = URL.createObjectURL(file)
+}
+
+function applyUpdatedUser(updatedUser) {
+  user.value = updatedUser
+  conversations.value = conversations.value.map(conversation => ({
+    ...conversation,
+    members: conversation.members.map(member => member.id === updatedUser.id ? updatedUser : member),
+  }))
+  if (activeConversation.value) {
+    activeConversation.value = {
+      ...activeConversation.value,
+      members: activeConversation.value.members.map(member => member.id === updatedUser.id ? updatedUser : member),
+    }
+  }
+  messages.value = messages.value.map(message => (
+    message.sender.id === updatedUser.id ? { ...message, sender: updatedUser } : message
+  ))
+}
+
+function avatarUrl(person) {
+  if (!person?.avatar_updated_at) return ''
+  const version = encodeURIComponent(person.avatar_updated_at)
+  return `${API}/api/users/${person.id}/avatar/?v=${version}`
+}
+
+function conversationAvatar(conversation) {
+  return conversation?.members?.find(member => member.id !== user.value?.id) || conversation?.members?.[0]
+}
+
+function hideFailedAvatar(event) {
+  event.target.hidden = true
+}
+
+async function removeAvatar() {
+  profileError.value = ''
+  try {
+    const updatedUser = await api('/api/auth/avatar/', { method: 'DELETE' })
+    applyUpdatedUser(updatedUser)
+  } catch (error) {
+    profileError.value = error.message
+  }
 }
 
 async function saveProfile() {
@@ -296,24 +382,17 @@ async function saveProfile() {
         confirm_password: confirmPassword.value,
       })
     }
-    const updatedUser = await api('/api/auth/profile/', {
+    let updatedUser = await api('/api/auth/profile/', {
       method: 'PATCH',
       body: JSON.stringify(profileUpdate),
     })
-    user.value = updatedUser
-    conversations.value = conversations.value.map(conversation => ({
-      ...conversation,
-      members: conversation.members.map(member => member.id === updatedUser.id ? updatedUser : member),
-    }))
-    if (activeConversation.value) {
-      activeConversation.value = {
-        ...activeConversation.value,
-        members: activeConversation.value.members.map(member => member.id === updatedUser.id ? updatedUser : member),
-      }
+    applyUpdatedUser(updatedUser)
+    if (avatarFile.value) {
+      const formData = new FormData()
+      formData.set('avatar', avatarFile.value)
+      updatedUser = await api('/api/auth/avatar/', { method: 'PUT', body: formData })
+      applyUpdatedUser(updatedUser)
     }
-    messages.value = messages.value.map(message => (
-      message.sender.id === updatedUser.id ? { ...message, sender: updatedUser } : message
-    ))
     closeProfileDialog()
   } catch (error) {
     profileError.value = error.message
@@ -721,6 +800,12 @@ async function toggleReaction(message, emoji) {
 const activeName = computed(() =>
   activeConversation.value ? conversationName(activeConversation.value) : 'Select a conversation',
 )
+const activeAvatarPerson = computed(() => {
+  const refreshedConversation = conversations.value.find(
+    conversation => conversation.id === activeConversation.value?.id,
+  )
+  return conversationAvatar(refreshedConversation || activeConversation.value)
+})
 const activeThemeLabel = computed(() =>
   CHAT_THEMES.find(theme => theme.id === chatTheme.value)?.label || "Classic",
 )
@@ -761,6 +846,7 @@ watch(activeConversation, (conversation) => {
 })
 
 onBeforeUnmount(() => {
+  clearAvatarSelection()
   closeSocket()
   clearInterval(refreshTimer)
   clearInterval(presenceTimer)
@@ -897,7 +983,10 @@ function clearSearchHistory() {
         </header>
 
         <div class="profile">
-          <span class="avatar">{{ avatarInitials(user) }}</span>
+          <span class="avatar">
+            {{ avatarInitials(user) }}
+            <img v-if="avatarUrl(user)" :key="avatarUrl(user)" :src="avatarUrl(user)" alt="" @error="hideFailedAvatar" />
+          </span>
           <span class="profile-copy"><small>Signed in as</small><strong>{{ displayName(user) }}</strong></span>
           <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
         </div>
@@ -910,7 +999,10 @@ function clearSearchHistory() {
         <p v-if="searchError" class="people-search-error">{{ searchError }}</p>
         <div v-if="searchResult" class="people-list">
           <button class="person" @click="startConversation(searchResult)">
-            <span class="avatar muted">{{ avatarInitials(searchResult) }}</span>
+            <span class="avatar muted">
+              {{ avatarInitials(searchResult) }}
+              <img v-if="avatarUrl(searchResult)" :key="avatarUrl(searchResult)" :src="avatarUrl(searchResult)" alt="" @error="hideFailedAvatar" />
+            </span>
             <span>{{ displayName(searchResult) }}</span>
           </button>
         </div>
@@ -927,7 +1019,10 @@ function clearSearchHistory() {
               class="person"
               @click="startConversation(person)"
             >
-              <span class="avatar muted">{{ avatarInitials(person) }}</span>
+              <span class="avatar muted">
+                {{ avatarInitials(person) }}
+                <img v-if="avatarUrl(person)" :key="avatarUrl(person)" :src="avatarUrl(person)" alt="" @error="hideFailedAvatar" />
+              </span>
               <span>{{ displayName(person) }}</span>
             </button>
           </div>
@@ -966,7 +1061,16 @@ function clearSearchHistory() {
             :class="{ selected: activeConversation?.id === conversation.id }"
           >
             <button class="conversation" @click="openConversation(conversation)">
-              <span class="avatar">{{ avatarInitials({ display_name: conversationName(conversation) }) }}</span>
+              <span class="avatar">
+                {{ avatarInitials(conversationAvatar(conversation)) }}
+                <img
+                  v-if="avatarUrl(conversationAvatar(conversation))"
+                  :key="avatarUrl(conversationAvatar(conversation))"
+                  :src="avatarUrl(conversationAvatar(conversation))"
+                  alt=""
+                  @error="hideFailedAvatar"
+                />
+              </span>
               <span class="conversation-copy">
                 <strong>{{ conversationName(conversation) }}</strong>
                 <span class="conversation-preview">
@@ -1000,7 +1104,10 @@ function clearSearchHistory() {
       <section class="chat-panel" :class="`theme-${chatTheme}`">
         <header class="chat-header">
           <button class="mobile-back-button" aria-label="Back to chats" @click="mobileChatOpen = false">←</button>
-          <div class="avatar">{{ avatarInitials({ display_name: activeName }) }}</div>
+          <div class="avatar">
+            {{ avatarInitials(activeAvatarPerson) }}
+            <img v-if="avatarUrl(activeAvatarPerson)" :key="avatarUrl(activeAvatarPerson)" :src="avatarUrl(activeAvatarPerson)" alt="" @error="hideFailedAvatar" />
+          </div>
           <div class="chat-title">
             <strong>{{ activeName }}</strong>
             <small v-if="activeConversation" :title="presenceError || activePresenceLabel">
@@ -1184,20 +1291,55 @@ function clearSearchHistory() {
           Display name
           <input v-model="profileName" maxlength="150" autocomplete="name" required />
         </label>
+        <div class="profile-avatar-editor">
+          <span class="avatar">
+            {{ avatarInitials(user) }}
+            <img
+              v-if="avatarPreviewUrl || avatarUrl(user)"
+              :key="avatarPreviewUrl || avatarUrl(user)"
+              :src="avatarPreviewUrl || avatarUrl(user)"
+              alt=""
+              @error="hideFailedAvatar"
+            />
+          </span>
+          <div class="profile-avatar-controls">
+            <label class="modal-label">
+              Profile picture
+              <input type="file" accept="image/jpeg,image/png,image/webp" @change="selectAvatar" />
+            </label>
+            <small>JPEG, PNG, or WebP · up to 5 MB</small>
+            <button
+              v-if="user?.avatar_updated_at && !avatarFile"
+              type="button"
+              class="secondary-button"
+              @click="removeAvatar"
+            >Remove picture</button>
+          </div>
+        </div>
         <div class="profile-password-fields">
-          <h3>Change password</h3>
-          <label class="modal-label">
-            Current password
-            <input v-model="currentPassword" type="password" autocomplete="current-password" />
-          </label>
-          <label class="modal-label">
-            New password
-            <input v-model="newPassword" type="password" autocomplete="new-password" />
-          </label>
-          <label class="modal-label">
-            Confirm new password
-            <input v-model="confirmPassword" type="password" autocomplete="new-password" />
-          </label>
+          <button
+            type="button"
+            class="profile-password-toggle"
+            :aria-expanded="passwordChangeOpen"
+            @click="togglePasswordChange"
+          >
+            <span>Change password</span>
+            <span aria-hidden="true">{{ passwordChangeOpen ? '−' : '+' }}</span>
+          </button>
+          <div v-if="passwordChangeOpen" class="password-change-inputs">
+            <label class="modal-label">
+              Current password
+              <input v-model="currentPassword" type="password" autocomplete="current-password" />
+            </label>
+            <label class="modal-label">
+              New password
+              <input v-model="newPassword" type="password" autocomplete="new-password" />
+            </label>
+            <label class="modal-label">
+              Confirm new password
+              <input v-model="confirmPassword" type="password" autocomplete="new-password" />
+            </label>
+          </div>
         </div>
         <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
         <div class="modal-actions">

@@ -1,17 +1,21 @@
+import io
 import json
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
 
+from PIL import Image
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
 
 from .consumers import ChatConsumer
-from .models import Conversation, Message, MessageReaction, UserPresence
+from .models import Conversation, Message, MessageReaction, UserAvatar, UserPresence
 
 
 class SessionCookieTests(TestCase):
@@ -65,6 +69,61 @@ class PresenceApiTests(TestCase):
 
         self.assertEqual(response.status_code, 204)
         self.assertTrue(UserPresence.objects.filter(user=self.alice, last_seen__gte=timezone.now() - timedelta(seconds=5)).exists())
+
+
+class AvatarApiTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="avatar-user", password="password")
+        self.client.force_login(self.user)
+
+    def upload_png(self):
+        image_buffer = io.BytesIO()
+        Image.new("RGBA", (24, 16), (20, 90, 150, 128)).save(image_buffer, format="PNG")
+        upload = SimpleUploadedFile("avatar.png", image_buffer.getvalue(), content_type="image/png")
+        body = encode_multipart(BOUNDARY, {"avatar": upload})
+        return self.client.put(
+            "/api/auth/avatar/",
+            data=body,
+            content_type=MULTIPART_CONTENT,
+        )
+
+    def test_upload_stores_normalized_image_and_avatar_endpoint_returns_it(self):
+        response = self.upload_png()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.json()["avatar_updated_at"])
+        avatar = UserAvatar.objects.get(user=self.user)
+        with Image.open(io.BytesIO(bytes(avatar.image_data))) as image:
+            self.assertEqual(image.format, "JPEG")
+            self.assertEqual(image.size, (24, 16))
+
+        response = self.client.get(f"/api/users/{self.user.pk}/avatar/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/jpeg")
+
+    def test_invalid_image_is_rejected(self):
+        body = encode_multipart(
+            BOUNDARY,
+            {"avatar": SimpleUploadedFile("avatar.png", b"not an image", content_type="image/png")},
+        )
+
+        response = self.client.put(
+            "/api/auth/avatar/",
+            data=body,
+            content_type=MULTIPART_CONTENT,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(UserAvatar.objects.filter(user=self.user).exists())
+
+    def test_user_can_remove_avatar(self):
+        self.upload_png()
+
+        response = self.client.delete("/api/auth/avatar/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["avatar_updated_at"])
+        self.assertFalse(UserAvatar.objects.filter(user=self.user).exists())
 
 
 @override_settings(CSRF_TRUSTED_ORIGINS=["https://frontend.example"])

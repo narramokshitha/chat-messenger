@@ -1,7 +1,12 @@
 import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
-from .models import Conversation, Message
+from .models import Conversation, Message, UserAvatar
+
+
+def avatar_updated_at(user):
+    updated_at = UserAvatar.objects.filter(user_id=user.pk).values_list("updated_at", flat=True).first()
+    return updated_at.isoformat() if updated_at else None
 
 class ChatConsumer(AsyncWebsocketConsumer):
     async def connect(self):
@@ -90,6 +95,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "first_name": sender.first_name,
                 "last_name": sender.last_name,
                 "display_name": sender.first_name.strip() or sender.username,
+                "avatar_updated_at": avatar_updated_at(sender),
             },
             "content": message.content,
             "created_at": message.created_at.isoformat(),
@@ -102,6 +108,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     "first_name": reply_to.sender.first_name,
                     "last_name": reply_to.sender.last_name,
                     "display_name": reply_to.sender.first_name.strip() or reply_to.sender.username,
+                    "avatar_updated_at": avatar_updated_at(reply_to.sender),
                 },
                 "content": reply_to.content,
             } if reply_to else None,

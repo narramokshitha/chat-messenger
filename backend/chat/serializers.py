@@ -1,17 +1,24 @@
 from django.contrib.auth.models import User
 from rest_framework import serializers
 
-from .models import Conversation, ConversationReadState, Message
+from .models import Conversation, ConversationReadState, Message, UserAvatar
 
 class UserSerializer(serializers.ModelSerializer):
     display_name = serializers.SerializerMethodField()
+    avatar_updated_at = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "first_name", "last_name", "display_name"]
+        fields = ["id", "username", "first_name", "last_name", "display_name", "avatar_updated_at"]
 
     def get_display_name(self, obj):
         return obj.first_name.strip() or obj.username
+
+    def get_avatar_updated_at(self, obj):
+        cache = self.context.setdefault("_avatar_updated_at_cache", {})
+        if obj.pk not in cache:
+            cache[obj.pk] = UserAvatar.objects.filter(user_id=obj.pk).values_list("updated_at", flat=True).first()
+        return cache[obj.pk]
 
 class MessageSerializer(serializers.ModelSerializer):
     sender = UserSerializer(read_only=True)
@@ -56,7 +63,7 @@ class MessageSerializer(serializers.ModelSerializer):
                 return None
         return {
             "id": obj.reply_to_id,
-            "sender": UserSerializer(obj.reply_to.sender).data,
+            "sender": UserSerializer(obj.reply_to.sender, context=self.context).data,
             "content": obj.reply_to.content,
         }
 

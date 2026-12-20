@@ -52,3 +52,9 @@ class ConversationReadState(models.Model):
 class UserPresence(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="presence")
     last_seen = models.DateTimeField()
+
+
+class UserAvatar(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="avatar")
+    image_data = models.BinaryField()
+    updated_at = models.DateTimeField(auto_now=True)
