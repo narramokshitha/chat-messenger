@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 
+let activeAudioElement = null
+
 defineProps({
   src: { type: String, required: true },
   label: { type: String, required: true },
@@ -21,6 +23,25 @@ function formatTime(seconds) {
 function updateDuration() {
   const audio = audioElement.value
   if (audio && Number.isFinite(audio.duration)) duration.value = audio.duration
+}
+
+function handleAudioPlay() {
+  const audio = audioElement.value
+  if (!audio) return
+
+  if (activeAudioElement && activeAudioElement !== audio) activeAudioElement.pause()
+  activeAudioElement = audio
+  isPlaying.value = true
+}
+
+function handleAudioPause() {
+  isPlaying.value = false
+  if (activeAudioElement === audioElement.value) activeAudioElement = null
+}
+
+function handleAudioError() {
+  playbackError.value = true
+  handleAudioPause()
 }
 
 async function togglePlayback() {
@@ -46,7 +67,11 @@ function seekAudio(event) {
   if (audio && Number.isFinite(audio.duration)) audio.currentTime = Number(event.target.value)
 }
 
-onBeforeUnmount(() => audioElement.value?.pause())
+onBeforeUnmount(() => {
+  const audio = audioElement.value
+  audio?.pause()
+  if (activeAudioElement === audio) activeAudioElement = null
+})
 </script>
 
 <template>
@@ -56,13 +81,13 @@ onBeforeUnmount(() => audioElement.value?.pause())
       preload="metadata"
       crossorigin="use-credentials"
       :src="src"
-      @play="isPlaying = true"
-      @pause="isPlaying = false"
+      @play="handleAudioPlay"
+      @pause="handleAudioPause"
       @timeupdate="currentTime = $event.target.currentTime"
       @loadedmetadata="updateDuration"
       @durationchange="updateDuration"
-      @ended="isPlaying = false"
-      @error="playbackError = true"
+      @ended="handleAudioPause"
+      @error="handleAudioError"
     ></audio>
     <button
       type="button"
