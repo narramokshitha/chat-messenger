@@ -1,11 +1,14 @@
 import io
+import re
 import warnings
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 import emoji as emoji_utils
 from PIL import Image, ImageOps, UnidentifiedImageError
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -28,9 +31,11 @@ from .models import (
     ConversationReadState,
     Message,
     MessageReaction,
+    PushSubscription,
     UserAvatar,
     UserPresence,
 )
+from .push_notifications import send_message_notifications
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
 
 
@@ -211,6 +216,83 @@ def presence_heartbeat(request):
 
 
 @api_view(["GET"])
+@permission_classes([AllowAny])
+def push_config(request):
+    configured = bool(settings.VAPID_PUBLIC_KEY and settings.VAPID_PRIVATE_KEY)
+    return Response({
+        "configured": configured,
+        "public_key": settings.VAPID_PUBLIC_KEY if configured else "",
+    })
+
+
+def is_valid_push_endpoint(endpoint):
+    if not isinstance(endpoint, str) or len(endpoint) > 2048:
+        return False
+    try:
+        parsed = urlsplit(endpoint)
+        hostname = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return False
+
+    allowed_host = (
+        hostname == "fcm.googleapis.com"
+        or hostname.endswith(".fcm.googleapis.com")
+        or hostname == "web.push.apple.com"
+        or hostname.endswith(".push.services.mozilla.com")
+    )
+    return (
+        parsed.scheme == "https"
+        and allowed_host
+        and parsed.username is None
+        and parsed.password is None
+        and port in (None, 443)
+    )
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([IsAuthenticated])
+def push_subscriptions(request):
+    if request.method == "DELETE":
+        endpoint = request.data.get("endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            return Response({"detail": "A subscription endpoint is required."}, status=400)
+        PushSubscription.objects.filter(user=request.user, endpoint=endpoint).delete()
+        return Response(status=204)
+
+    if not settings.VAPID_PUBLIC_KEY or not settings.VAPID_PRIVATE_KEY:
+        return Response({"detail": "Push notifications are not configured on the server."}, status=503)
+
+    endpoint = request.data.get("endpoint")
+    keys = request.data.get("keys")
+    if not is_valid_push_endpoint(endpoint):
+        return Response({"detail": "The push endpoint is invalid or unsupported."}, status=400)
+    if not isinstance(keys, dict):
+        return Response({"detail": "Push subscription keys are required."}, status=400)
+    p256dh = keys.get("p256dh")
+    auth = keys.get("auth")
+    if (
+        not isinstance(p256dh, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{20,255}", p256dh)
+        or not isinstance(auth, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{8,255}", auth)
+    ):
+        return Response({"detail": "The push subscription keys are invalid."}, status=400)
+
+    subscription, created = PushSubscription.objects.get_or_create(
+        endpoint=endpoint,
+        defaults={"user": request.user, "p256dh": p256dh, "auth": auth},
+    )
+    if not created:
+        if subscription.user_id != request.user.id:
+            return Response({"detail": "This push subscription belongs to another account."}, status=409)
+        subscription.p256dh = p256dh
+        subscription.auth = auth
+        subscription.save(update_fields=["p256dh", "auth", "updated_at"])
+    return Response(status=201)
+
+
+@api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def conversation_presence(request, conversation_pk):
     conversation = get_object_or_404(
@@ -304,7 +386,8 @@ class MessageViewSet(viewsets.ModelViewSet):
         reply_to = serializer.validated_data.get("reply_to")
         if reply_to is not None and reply_to.conversation_id != conversation.id:
             raise ValidationError({"reply_to_id": "Replies must reference a message in this conversation."})
-        serializer.save(sender=self.request.user, conversation=conversation)
+        message = serializer.save(sender=self.request.user, conversation=conversation)
+        send_message_notifications(conversation.id, self.request.user.id, message.content)
 
     def perform_update(self, serializer):
         if serializer.instance.sender_id != self.request.user.id:
@@ -436,6 +519,7 @@ def send_audio_message(request, conversation_pk):
         f"chat_{conversation.pk}",
         {"type": "chat.message", "message": payload},
     )
+    send_message_notifications(conversation.pk, request.user.pk, "🎙️ Voice message")
     return Response(payload, status=201)
 
 

@@ -65,3 +65,12 @@ class UserAvatar(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="avatar")
     image_data = models.BinaryField()
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class PushSubscription(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="push_subscriptions")
+    endpoint = models.URLField(max_length=2048, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)

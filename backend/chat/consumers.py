@@ -2,6 +2,7 @@ import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 from .models import AudioAttachment, Conversation, Message, UserAvatar
+from .push_notifications import send_message_notifications
 
 
 def avatar_updated_at(user):
@@ -40,6 +41,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 await self.send(text_data=json.dumps(message))
                 return
             await self.channel_layer.group_send(self.room_group_name, {"type": "chat.message", "message": message})
+            await database_sync_to_async(send_message_notifications)(
+                message["conversation"],
+                self.scope["user"].id,
+                message["content"],
+            )
 
     async def chat_typing(self, event):
         await self.send(text_data=json.dumps({"type": "typing", "user_id": event["user_id"]}))

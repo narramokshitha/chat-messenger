@@ -3,7 +3,7 @@ import json
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from PIL import Image
 from django.conf import settings
@@ -15,7 +15,8 @@ from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
 
 from .consumers import ChatConsumer
-from .models import AudioAttachment, Conversation, Message, MessageReaction, UserAvatar, UserPresence
+from .models import AudioAttachment, Conversation, Message, MessageReaction, PushSubscription, UserAvatar, UserPresence
+from .push_notifications import send_message_notifications
 
 
 class SessionCookieTests(TestCase):
@@ -32,6 +33,118 @@ class SessionCookieTests(TestCase):
         self.assertEqual(int(session_cookie["max-age"]), settings.SESSION_COOKIE_AGE)
         self.assertTrue(session_cookie["httponly"])
 
+
+class PushSubscriptionApiTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="password")
+        self.bob = User.objects.create_user(username="bob", password="password")
+        self.alice_client = Client()
+        self.alice_client.force_login(self.alice)
+        self.bob_client = Client()
+        self.bob_client.force_login(self.bob)
+
+    def post_subscription(self, client=None, endpoint="https://fcm.googleapis.com/fcm/send/subscription"):
+        return (client or self.alice_client).post(
+            "/api/push/subscriptions/",
+            data=json.dumps({
+                "endpoint": endpoint,
+                "keys": {"p256dh": "A" * 87, "auth": "B" * 22},
+            }),
+            content_type="application/json",
+        )
+
+    @override_settings(VAPID_PUBLIC_KEY="public-key", VAPID_PRIVATE_KEY="private-key")
+    def test_authenticated_user_can_register_and_remove_a_subscription(self):
+        response = self.post_subscription()
+        self.assertEqual(response.status_code, 201)
+        subscription = PushSubscription.objects.get(user=self.alice)
+        self.assertEqual(subscription.endpoint, "https://fcm.googleapis.com/fcm/send/subscription")
+
+        response = self.alice_client.delete(
+            "/api/push/subscriptions/",
+            data=json.dumps({"endpoint": subscription.endpoint}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(PushSubscription.objects.exists())
+
+    @override_settings(VAPID_PUBLIC_KEY="public-key", VAPID_PRIVATE_KEY="private-key")
+    def test_subscription_rejects_non_push_service_endpoints(self):
+        response = self.post_subscription(endpoint="https://example.com/callback")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(PushSubscription.objects.exists())
+
+    @override_settings(VAPID_PUBLIC_KEY="public-key", VAPID_PRIVATE_KEY="private-key")
+    def test_subscription_cannot_be_reassigned_from_another_account(self):
+        endpoint = "https://fcm.googleapis.com/fcm/send/bob"
+        subscription = PushSubscription.objects.create(
+            user=self.bob,
+            endpoint=endpoint,
+            p256dh="B" * 87,
+            auth="C" * 22,
+        )
+
+        response = self.post_subscription(endpoint=endpoint)
+
+        self.assertEqual(response.status_code, 409)
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.user_id, self.bob.id)
+
+    @override_settings(VAPID_PUBLIC_KEY="", VAPID_PRIVATE_KEY="")
+    def test_subscription_requires_server_vapid_configuration(self):
+        response = self.post_subscription()
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(PushSubscription.objects.exists())
+
+    @override_settings(VAPID_PUBLIC_KEY="public-key", VAPID_PRIVATE_KEY="private-key")
+    def test_user_can_only_remove_their_own_subscription(self):
+        subscription = PushSubscription.objects.create(
+            user=self.bob,
+            endpoint="https://fcm.googleapis.com/fcm/send/bob",
+            p256dh="A" * 87,
+            auth="B" * 22,
+        )
+        response = self.alice_client.delete(
+            "/api/push/subscriptions/",
+            data=json.dumps({"endpoint": subscription.endpoint}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertTrue(PushSubscription.objects.filter(pk=subscription.pk).exists())
+
+
+class PushDeliveryTests(TestCase):
+    @override_settings(
+        VAPID_PUBLIC_KEY="public-key",
+        VAPID_PRIVATE_KEY="private-key",
+        VAPID_CLAIMS_EMAIL="mailto:admin@example.com",
+    )
+    @patch("chat.push_notifications.webpush")
+    def test_message_notification_is_sent_to_other_conversation_members(self, mock_webpush):
+        sender = User.objects.create_user(username="alice", password="password")
+        recipient = User.objects.create_user(username="bob", password="password")
+        conversation = Conversation.objects.create()
+        conversation.members.add(sender, recipient)
+        recipient_subscription = PushSubscription.objects.create(
+            user=recipient,
+            endpoint="https://fcm.googleapis.com/fcm/send/bob",
+            p256dh="A" * 87,
+            auth="B" * 22,
+        )
+        PushSubscription.objects.create(
+            user=sender,
+            endpoint="https://fcm.googleapis.com/fcm/send/alice",
+            p256dh="C" * 87,
+            auth="D" * 22,
+        )
+
+        send_message_notifications(conversation.pk, sender.pk, "Hello")
+
+        mock_webpush.assert_called_once()
+        call = mock_webpush.call_args.kwargs
+        self.assertEqual(call["subscription_info"]["endpoint"], recipient_subscription.endpoint)
+        self.assertEqual(json.loads(call["data"])["body"], "Hello")
+        self.assertEqual(call["vapid_private_key"], "private-key")
 
 class PresenceApiTests(TestCase):
     def setUp(self):
@@ -152,7 +265,8 @@ class ConversationCsrfTests(TestCase):
 
 
 class MessageApiTests(TestCase):
-    def test_member_can_send_and_other_member_can_read_message(self):
+    @patch("chat.views.send_message_notifications")
+    def test_member_can_send_and_other_member_can_read_message(self, mock_notify):
         sender = User.objects.create_user(username="alice", password="password")
         recipient = User.objects.create_user(username="bob", password="password")
         conversation = Conversation.objects.create()
@@ -168,6 +282,7 @@ class MessageApiTests(TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["conversation"], conversation.id)
+        mock_notify.assert_called_once_with(conversation.id, sender.id, "Hello")
 
         recipient_client = Client()
         recipient_client.force_login(recipient)
@@ -649,6 +764,22 @@ class TypingConsumerTests(IsolatedAsyncioTestCase):
             {"type": "chat.typing", "user_id": 7},
         )
         consumer.create_message.assert_not_awaited()
+
+    @patch("chat.consumers.send_message_notifications")
+    async def test_created_websocket_message_triggers_push_notifications(self, mock_notify):
+        consumer = ChatConsumer()
+        consumer.scope = {"user": SimpleNamespace(id=7)}
+        consumer.room_group_name = "chat_3"
+        consumer.channel_layer = SimpleNamespace(group_send=AsyncMock())
+        consumer.create_message = AsyncMock(return_value={
+            "id": 11,
+            "conversation": 3,
+            "content": "Hello",
+        })
+
+        await consumer.receive(json.dumps({"content": "Hello"}))
+
+        mock_notify.assert_called_once_with(3, 7, "Hello")
 
     async def test_typing_event_is_sent_to_the_websocket(self):
         consumer = ChatConsumer()

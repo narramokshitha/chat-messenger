@@ -21,6 +21,12 @@ const API = import.meta.env.DEV
 const WS_URL = import.meta.env.VITE_WS_URL || (
   window.location.protocol === "https:" ? RAILWAY_WS_URL : `ws://${window.location.hostname}:8000`
 )
+const pushNotificationsSupported = Boolean(
+  window.isSecureContext
+  && 'serviceWorker' in navigator
+  && 'PushManager' in window
+  && 'Notification' in window,
+)
 const visualViewport = window.visualViewport
 
 function updateVisualViewport() {
@@ -41,6 +47,12 @@ visualViewport?.addEventListener('scroll', updateVisualViewport)
 
 const user = ref(null)
 const csrfToken = ref('')
+const pushPublicKey = ref('')
+const pushConfigChecked = ref(false)
+const pushNotificationsEnabled = ref(false)
+const pushNotificationsConfigured = ref(false)
+const pushNotificationsBusy = ref(false)
+const pushNotificationsError = ref('')
 const authMode = ref('login')
 const username = ref('')
 const password = ref('')
@@ -138,6 +150,103 @@ async function api(path, options = {}) {
   return data
 }
 
+function pushApplicationServerKey(publicKey) {
+  const paddedKey = `${publicKey}${'='.repeat((4 - (publicKey.length % 4)) % 4)}`
+  const binaryKey = atob(paddedKey.replace(/-/g, '+').replace(/_/g, '/'))
+  return Uint8Array.from(binaryKey, character => character.charCodeAt(0))
+}
+
+async function loadPushNotificationConfig() {
+  try {
+    const config = await api('/api/push/config/')
+    pushPublicKey.value = config.configured ? config.public_key : ''
+    pushNotificationsConfigured.value = Boolean(pushPublicKey.value)
+  } catch (error) {
+    pushNotificationsError.value = `Couldn't load notification settings: ${error.message}`
+  } finally {
+    pushConfigChecked.value = true
+  }
+}
+
+async function refreshPushNotificationState() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+  try {
+    const registration = await navigator.serviceWorker.getRegistration('/')
+    const subscription = await registration?.pushManager.getSubscription()
+    pushNotificationsEnabled.value = Boolean(subscription)
+  } catch (error) {
+    pushNotificationsError.value = `Couldn't check notification settings: ${error.message}`
+  }
+}
+
+async function enablePushNotifications() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    throw new Error('Push notifications are not supported by this browser.')
+  }
+  if (!pushNotificationsConfigured.value) {
+    throw new Error('Push notifications are not configured on the server yet.')
+  }
+
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent)
+  const isInstalled = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone
+  if (isIOS && !isInstalled) {
+    throw new Error('On iPhone or iPad, add ChatHub to your Home Screen before enabling notifications.')
+  }
+
+  const permission = Notification.permission === 'granted'
+    ? 'granted'
+    : await Notification.requestPermission()
+  if (permission !== 'granted') throw new Error('Notification permission was not granted.')
+
+  const registration = await navigator.serviceWorker.register('/service-worker.js')
+  const existingSubscription = await registration.pushManager.getSubscription()
+  const subscription = existingSubscription || await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: pushApplicationServerKey(pushPublicKey.value),
+  })
+
+  try {
+    await api('/api/push/subscriptions/', {
+      method: 'POST',
+      body: JSON.stringify(subscription.toJSON()),
+    })
+  } catch (error) {
+    if (!existingSubscription) await subscription.unsubscribe()
+    throw error
+  }
+  pushNotificationsEnabled.value = true
+}
+
+async function disablePushNotifications() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+  const registration = await navigator.serviceWorker.getRegistration('/')
+  const subscription = await registration?.pushManager.getSubscription()
+  if (!subscription) {
+    pushNotificationsEnabled.value = false
+    return
+  }
+
+  await api('/api/push/subscriptions/', {
+    method: 'DELETE',
+    body: JSON.stringify({ endpoint: subscription.endpoint }),
+  })
+  await subscription.unsubscribe()
+  pushNotificationsEnabled.value = false
+}
+
+async function togglePushNotifications() {
+  pushNotificationsBusy.value = true
+  pushNotificationsError.value = ''
+  try {
+    if (pushNotificationsEnabled.value) await disablePushNotifications()
+    else await enablePushNotifications()
+  } catch (error) {
+    pushNotificationsError.value = error.message
+  } finally {
+    pushNotificationsBusy.value = false
+  }
+}
+
 async function refreshCsrfToken() {
   const data = await api('/api/auth/csrf/')
   csrfToken.value = data.csrfToken
@@ -156,6 +265,9 @@ async function bootstrap() {
   startRefresh()
   try {
     await loadWorkspace()
+    await openNotificationConversation()
+    void loadPushNotificationConfig()
+    void refreshPushNotificationState()
   } catch (error) {
     chatError.value = `Couldn't load conversations: ${error.message}`
   }
@@ -173,6 +285,9 @@ async function submitAuth() {
     username.value = ''
     password.value = ''
     await loadWorkspace()
+    await openNotificationConversation()
+    void loadPushNotificationConfig()
+    void refreshPushNotificationState()
     loadSearchHistory()
     startRefresh()
   } catch (error) {
@@ -515,6 +630,17 @@ async function openConversation(conversation) {
   void refreshConversationPresence(conversation.id)
   await loadMessages(conversation.id)
   connectSocket(conversation.id)
+}
+
+async function openNotificationConversation() {
+  const conversationId = Number(new URLSearchParams(window.location.search).get('conversation'))
+  if (!Number.isSafeInteger(conversationId) || conversationId < 1) return
+
+  const conversation = conversations.value.find(item => item.id === conversationId)
+  if (!conversation) return
+
+  window.history.replaceState({}, '', window.location.pathname)
+  await openConversation(conversation)
 }
 
 async function refreshConversationPresence(conversationId) {
@@ -1319,6 +1445,18 @@ function clearSearchHistory() {
           </div>
           <span class="profile-copy"><small>Signed in as</small><strong>{{ displayName(user) }}</strong></span>
           <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
+        </div>
+        <div class="notification-settings">
+          <button
+            type="button"
+            class="notification-toggle"
+            :disabled="pushNotificationsBusy || !pushNotificationsSupported"
+            @click="togglePushNotifications"
+          >
+            {{ pushNotificationsBusy ? 'Updating…' : pushNotificationsEnabled ? 'Turn off notifications' : 'Enable notifications' }}
+          </button>
+          <p v-if="pushNotificationsError" class="notification-error" role="alert">{{ pushNotificationsError }}</p>
+          <p v-else-if="!pushNotificationsSupported" class="notification-hint">Push notifications are not supported in this browser.</p>
         </div>
         <p v-if="avatarError" class="profile-avatar-error" role="alert">{{ avatarError }}</p>
 

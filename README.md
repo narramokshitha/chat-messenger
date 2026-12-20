@@ -10,6 +10,7 @@ A full-stack real-time chat MVP built with Django REST Framework, Django Channel
 - Message history
 - Real-time WebSocket messaging
 - In-chat voice messages with recording and playback
+- Installable PWA with opt-in background push notifications
 - Responsive chat interface
 
 ## Run locally
@@ -33,6 +34,36 @@ npm run dev
 Open http://localhost:5173.
 
 Create at least two accounts to start a direct chat.
+
+## Push notifications
+
+Apply database migrations, generate one VAPID key pair, and configure these backend environment variables (for Railway, set them in the service's Variables):
+
+- `VAPID_PUBLIC_KEY`
+- `VAPID_PRIVATE_KEY` (keep this secret; do not commit it)
+- `VAPID_CLAIMS_EMAIL` (for example, `mailto:you@example.com`)
+
+Generate the matching public/private values from the backend directory:
+
+```bash
+python - <<'PY'
+import base64
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from py_vapid import Vapid
+
+def encode(value):
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+vapid = Vapid()
+vapid.generate_keys()
+private_key = vapid.private_key.private_numbers().private_value.to_bytes(32, "big")
+public_key = vapid.public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+print("VAPID_PRIVATE_KEY=" + encode(private_key))
+print("VAPID_PUBLIC_KEY=" + encode(public_key))
+PY
+```
+
+After configuration, signed-in users can enable notifications from the profile sidebar. Browsers will ask for notification permission. On iPhone and iPad, install ChatHub from Safari's **Add to Home Screen** action before enabling push notifications. Notification delivery also requires the backend to be deployed with the VAPID variables and migrations applied.
 
 ## Admin
 

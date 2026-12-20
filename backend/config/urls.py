@@ -28,6 +28,8 @@ urlpatterns = [
     path("api/auth/profile/", views.update_profile),
     path("api/auth/avatar/", views.update_avatar),
     path("api/auth/presence/", views.presence_heartbeat),
+    path("api/push/config/", views.push_config),
+    path("api/push/subscriptions/", views.push_subscriptions),
     path("api/users/", views.users),
     path("api/users/search/", views.search_user),
     path("api/users/<int:user_pk>/avatar/", views.get_user_avatar),
