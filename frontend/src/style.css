@@ -134,13 +134,11 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .profile-copy strong { overflow: hidden; color: #344653; font-size: 12px; text-overflow: ellipsis; }
 .profile-edit-button { margin-left: auto; border: 1px solid #e3e8eb; border-radius: 7px; padding: 6px 8px; background: white; color: #64737e; font-size: 10px; font-weight: 650; }
 .profile-edit-button:hover { border-color: #cbd9e0; background: var(--accent-soft); color: var(--accent); }
-.notification-settings { display: grid; gap: 5px; margin: -13px 14px 18px; }
-.notification-toggle { border: 1px solid #e3e8eb; border-radius: 7px; padding: 7px 9px; background: white; color: #64737e; font-size: 10px; font-weight: 650; text-align: left; }
-.notification-toggle:hover:not(:disabled) { border-color: #cbd9e0; background: var(--accent-soft); color: var(--accent); }
-.notification-toggle:disabled { cursor: default; opacity: 0.6; }
-.notification-error, .notification-hint { margin: 0; font-size: 10px; line-height: 1.4; }
-.notification-error { color: #bd4759; }
-.notification-hint { color: #83909a; }
+.notification-button { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border: 1px solid #e3e8eb; border-radius: 50%; padding: 7px; background: white; color: #7a8993; }
+.notification-button svg { width: 16px; height: 16px; fill: currentColor; }
+.notification-button:hover:not(:disabled) { border-color: #cbd9e0; background: var(--accent-soft); color: var(--accent); }
+.notification-button.enabled { border-color: var(--accent-soft); background: var(--accent-soft); color: var(--accent); }
+.notification-button:disabled { cursor: default; opacity: 0.55; }
 .profile-avatar { position: relative; flex: 0 0 auto; }
 .avatar-edit-trigger { position: absolute; right: -3px; bottom: -3px; z-index: 2; width: 21px; height: 21px; display: grid; place-items: center; border: 2px solid #f8fafb; border-radius: 50%; padding: 0; background: var(--accent); color: white; font-size: 12px; line-height: 1; }
 .avatar-edit-trigger:hover:not(:disabled) { background: var(--accent-hover); transform: scale(1.06); }

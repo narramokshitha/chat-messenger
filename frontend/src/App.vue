@@ -1444,19 +1444,32 @@ function clearSearchHistory() {
             />
           </div>
           <span class="profile-copy"><small>Signed in as</small><strong>{{ displayName(user) }}</strong></span>
-          <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
-        </div>
-        <div class="notification-settings">
           <button
             type="button"
-            class="notification-toggle"
-            :disabled="pushNotificationsBusy || !pushNotificationsSupported"
+            class="notification-button"
+            :class="{ enabled: pushNotificationsEnabled }"
+            :disabled="pushNotificationsBusy || !pushNotificationsSupported || !pushConfigChecked || (pushConfigChecked && !pushNotificationsConfigured)"
+            :aria-label="pushNotificationsEnabled ? 'Disable push notifications' : 'Enable push notifications'"
+            :title="pushNotificationsEnabled
+              ? 'Disable push notifications'
+              : !pushConfigChecked
+                ? 'Checking notification availability'
+                : !pushNotificationsSupported
+                  ? 'Push notifications are not supported by this browser'
+                  : !pushNotificationsConfigured
+                    ? 'Push notifications are not configured on the server'
+                    : 'Enable push notifications'"
             @click="togglePushNotifications"
           >
-            {{ pushNotificationsBusy ? 'Updating…' : pushNotificationsEnabled ? 'Turn off notifications' : 'Enable notifications' }}
+            <svg v-if="pushNotificationsEnabled" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 16v-5a6 6 0 0 0-4.8-5.88V4a1.2 1.2 0 0 0-2.4 0v1.12A6 6 0 0 0 6 11v5l-1.7 1.7A1 1 0 0 0 5 19h14a1 1 0 0 0 .7-1.7L18 16Zm-8 4h4a2 2 0 0 1-4 0Z"></path>
+            </svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 16v-5a6 6 0 0 0-4.8-5.88V4a1.2 1.2 0 0 0-2.4 0v1.12A6 6 0 0 0 6 11v5l-1.7 1.7A1 1 0 0 0 5 19h14a1 1 0 0 0 .7-1.7L18 16Zm-8 4h4a2 2 0 0 1-4 0Z"></path>
+              <path d="M3.5 3.5 20.5 20.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+            </svg>
           </button>
-          <p v-if="pushNotificationsError" class="notification-error" role="alert">{{ pushNotificationsError }}</p>
-          <p v-else-if="!pushNotificationsSupported" class="notification-hint">Push notifications are not supported in this browser.</p>
+          <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
         </div>
         <p v-if="avatarError" class="profile-avatar-error" role="alert">{{ avatarError }}</p>
 
