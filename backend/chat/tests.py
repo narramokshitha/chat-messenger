@@ -223,6 +223,26 @@ class AudioMessageApiTests(TestCase):
         self.assertEqual(playback.content, b"\x1a\x45\xdf\xa3voice-data")
         self.assertEqual(self.eve_client.get(payload["audio_url"]).status_code, 404)
 
+    def test_audio_playback_supports_byte_ranges(self):
+        upload_response = self.upload_audio()
+        audio_url = upload_response.json()["audio_url"]
+        audio_length = len(b"\x1a\x45\xdf\xa3voice-data")
+
+        partial = self.bob_client.get(audio_url, HTTP_RANGE="bytes=4-8")
+        self.assertEqual(partial.status_code, 206)
+        self.assertEqual(partial.content, b"voice")
+        self.assertEqual(partial["Content-Range"], f"bytes 4-8/{audio_length}")
+        self.assertEqual(partial["Accept-Ranges"], "bytes")
+
+        suffix = self.bob_client.get(audio_url, HTTP_RANGE="bytes=-4")
+        self.assertEqual(suffix.status_code, 206)
+        self.assertEqual(suffix.content, b"data")
+        self.assertEqual(suffix["Content-Range"], f"bytes {audio_length - 4}-{audio_length - 1}/{audio_length}")
+
+        unavailable = self.bob_client.get(audio_url, HTTP_RANGE=f"bytes={audio_length}-")
+        self.assertEqual(unavailable.status_code, 416)
+        self.assertEqual(unavailable["Content-Range"], f"bytes */{audio_length}")
+
     def test_audio_messages_can_be_replied_to(self):
         audio_response = self.upload_audio()
         audio_message_id = audio_response.json()["id"]

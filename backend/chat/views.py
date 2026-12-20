@@ -448,7 +448,52 @@ def get_audio_message(request, conversation_pk, pk):
         pk=pk,
     )
     attachment = get_object_or_404(AudioAttachment, message=message)
-    response = HttpResponse(bytes(attachment.audio_data), content_type=attachment.mime_type)
+    audio_data = bytes(attachment.audio_data)
+    total_length = len(audio_data)
+    response_data = audio_data
+    status_code = 200
+    range_header = request.headers.get("Range", "")
+    range_unit, separator, requested_range = range_header.partition("=")
+
+    if separator and range_unit.strip().lower() == "bytes" and "," not in requested_range:
+        start_text, range_separator, end_text = requested_range.strip().partition("-")
+        if (
+            range_separator
+            and (start_text or end_text)
+            and (not start_text or start_text.isdigit())
+            and (not end_text or end_text.isdigit())
+        ):
+            if not start_text:
+                suffix_length = int(end_text)
+                start = max(total_length - suffix_length, 0)
+                end = total_length - 1
+            else:
+                start = int(start_text)
+                end = min(int(end_text), total_length - 1) if end_text else total_length - 1
+
+            if start >= total_length or start > end:
+                response_data = b""
+                status_code = 416
+            else:
+                response_data = audio_data[start:end + 1]
+                status_code = 206
+        else:
+            start = end = None
+
+        if status_code == 416:
+            range_content = f"bytes */{total_length}"
+        elif status_code == 206:
+            range_content = f"bytes {start}-{end}/{total_length}"
+        else:
+            range_content = None
+    else:
+        range_content = None
+
+    response = HttpResponse(response_data, status=status_code, content_type=attachment.mime_type)
+    response["Accept-Ranges"] = "bytes"
+    response["Content-Length"] = str(len(response_data))
+    if range_content:
+        response["Content-Range"] = range_content
     response["Cache-Control"] = "private, max-age=300"
     response["Content-Disposition"] = "inline"
     response["X-Content-Type-Options"] = "nosniff"
