@@ -1,14 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import EmojiPicker from './components/EmojiPicker.vue'
 
 const RAILWAY_API_URL = "https://accurate-harmony-production-56114fa0.up.railway.app"
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
-const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
-const MESSAGE_EMOJIS = [
-  "😊", "😂", "😍", "🥰", "😭", "😮",
-  "🤔", "🙌", "👏", "🙏", "👍", "👎",
-  "❤️", "💕", "🔥", "🎉", "✨", "💯",
-]
 const CHAT_THEMES = [
   { id: "classic", label: "Classic" },
   { id: "sunset", label: "Sunset" },
@@ -326,6 +321,7 @@ function handleComposerInput(event) {
 
 function toggleEmojiPicker() {
   rememberComposerSelection()
+  reactionPickerMessageId.value = null
   emojiPickerOpen.value = !emojiPickerOpen.value
 }
 
@@ -384,6 +380,7 @@ function cycleChatTheme() {
 }
 
 function toggleReactionPicker(messageId) {
+  emojiPickerOpen.value = false
   reactionPickerMessageId.value = reactionPickerMessageId.value === messageId ? null : messageId
 }
 
@@ -637,16 +634,10 @@ function rememberSearch(person) {
                 <div
                   v-if="reactionPickerMessageId === message.id"
                   class="reaction-picker"
-                  role="group"
+                  role="dialog"
                   aria-label="Choose a reaction"
                 >
-                  <button
-                    v-for="emoji in REACTION_EMOJIS"
-                    :key="emoji"
-                    type="button"
-                    :aria-label="`React with ${emoji}`"
-                    @click="toggleReaction(message, emoji)"
-                  >{{ emoji }}</button>
+                  <EmojiPicker @select="emoji => toggleReaction(message, emoji)" />
                 </div>
               </div>
             </div>
@@ -672,15 +663,8 @@ function rememberSearch(person) {
               :aria-expanded="emojiPickerOpen"
               @click="toggleEmojiPicker"
             >😊</button>
-            <div v-if="emojiPickerOpen" class="emoji-picker" role="group" aria-label="Choose an emoji">
-              <button
-                v-for="emoji in MESSAGE_EMOJIS"
-                :key="emoji"
-                type="button"
-                :aria-label="`Insert ${emoji}`"
-                @mousedown.prevent
-                @click="insertEmoji(emoji)"
-              >{{ emoji }}</button>
+            <div v-if="emojiPickerOpen" class="emoji-picker-panel" role="dialog" aria-label="Insert an emoji">
+              <EmojiPicker @select="insertEmoji" />
             </div>
           </div>
           <input

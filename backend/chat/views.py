@@ -1,3 +1,4 @@
+import emoji as emoji_utils
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth import authenticate, login, logout
@@ -11,7 +12,6 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .models import (
-    SUPPORTED_REACTIONS,
     Conversation,
     ConversationReadState,
     Message,
@@ -156,8 +156,8 @@ def message_reactions(request, conversation_pk, message_pk):
         conversation_id=conversation_pk,
     )
     emoji = request.data.get("emoji")
-    if not isinstance(emoji, str) or emoji not in SUPPORTED_REACTIONS:
-        return Response({"detail": "Choose a supported reaction."}, status=400)
+    if not isinstance(emoji, str) or not emoji_utils.is_emoji(emoji):
+        return Response({"detail": "Choose one valid emoji."}, status=400)
 
     reaction, created = MessageReaction.objects.get_or_create(
         message=message,

@@ -2,9 +2,6 @@ from django.contrib.auth.models import User
 from django.db import models
 
 
-SUPPORTED_REACTIONS = ("❤️", "👍", "😂", "🎉", "😮", "😢")
-
-
 class Conversation(models.Model):
     name = models.CharField(max_length=255, blank=True)
     members = models.ManyToManyField(User, related_name="conversations")
@@ -30,7 +27,7 @@ class Message(models.Model):
 class MessageReaction(models.Model):
     message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name="reactions")
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="message_reactions")
-    emoji = models.CharField(max_length=8)
+    emoji = models.CharField(max_length=64)
 
     class Meta:
         constraints = [

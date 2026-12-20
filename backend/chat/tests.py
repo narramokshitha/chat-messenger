@@ -114,15 +114,25 @@ class MessageReactionApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()[0]["reactions"][0]["reacted_by_me"])
 
-    def test_non_member_cannot_react_and_unsupported_emoji_is_rejected(self):
+    def test_member_can_react_with_skin_tone_flag_and_compound_emoji(self):
+        for emoji in ("💥", "👍🏽", "🇺🇸", "👨‍👩‍👧‍👦"):
+            with self.subTest(emoji=emoji):
+                response = self.react(self.sender_client, emoji)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(MessageReaction.objects.get(message=self.message).emoji, emoji)
+
+    def test_non_member_cannot_react_and_invalid_emoji_is_rejected(self):
         outsider_client = Client()
         outsider_client.force_login(self.outsider)
 
         response = self.react(outsider_client, "❤️")
         self.assertEqual(response.status_code, 404)
 
-        response = self.react(self.sender_client, "💥")
-        self.assertEqual(response.status_code, 400)
+        for emoji in ("hello", "😂👍", ""):
+            with self.subTest(emoji=emoji):
+                response = self.react(self.sender_client, emoji)
+                self.assertEqual(response.status_code, 400)
         self.assertFalse(MessageReaction.objects.filter(message=self.message).exists())
 
 
