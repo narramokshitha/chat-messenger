@@ -507,6 +507,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   .message-row.mobile-actions-open .mobile-message-toolbar-trigger { border-color: #bfced6; background: #f3f6f7; color: var(--chat-accent); font-size: 19px; }
   .composer { grid-template-columns: 40px 38px minmax(0, 1fr) 44px; gap: 5px; margin: 0 12px max(10px, env(safe-area-inset-bottom)); padding: 8px; }
   .composer input { height: 46px; padding: 0 12px; }
+  .auth-form-panel input, .modal-label input, .people-search input, .composer input { font-size: 16px; }
   .composer > button { width: 44px; height: 44px; }
   .composer > .audio-record-button { width: 38px; height: 40px; }
   .emoji-toggle { width: 40px; height: 44px; }
