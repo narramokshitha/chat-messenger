@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import EmojiPicker from './components/EmojiPicker.vue'
 
-const RAILWAY_API_URL = "https://accurate-harmony-production-56114fa0.up.railway.app"
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
 const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
@@ -13,9 +12,9 @@ const CHAT_THEMES = [
   { id: "meadow", label: "Meadow" },
 ]
 
-const API = import.meta.env.VITE_API_URL || (
-  window.location.protocol === "https:" ? RAILWAY_API_URL : `http://${window.location.hostname}:8000`
-)
+const API = import.meta.env.DEV
+  ? import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`
+  : ''
 const WS_URL = import.meta.env.VITE_WS_URL || (
   window.location.protocol === "https:" ? RAILWAY_WS_URL : `ws://${window.location.hostname}:8000`
 )
