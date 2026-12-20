@@ -735,26 +735,55 @@ function rememberSearch(person) {
   ].slice(0, 8)
   localStorage.setItem(searchHistoryKey(), JSON.stringify(searchHistory.value))
 }
+
+function clearSearchHistory() {
+  localStorage.removeItem(searchHistoryKey())
+  searchHistory.value = []
+}
 </script>
 
 <template>
   <main class="app-shell">
     <section v-if="!user" class="auth-card">
-      <div class="brand-mark">C</div>
-      <h1>Chat Messenger</h1>
-      <p class="auth-subtitle">Sign in and start a conversation.</p>
-
-      <div class="auth-tabs">
-        <button :class="{ active: authMode === 'login' }" @click="authMode = 'login'">Sign in</button>
-        <button :class="{ active: authMode === 'register' }" @click="authMode = 'register'">Create account</button>
+      <div class="auth-brand-panel">
+        <div class="auth-brand-lockup">
+          <span class="brand-mark">C</span>
+          <strong>Chat Messenger</strong>
+        </div>
+        <div class="auth-brand-copy">
+          <span class="auth-eyebrow">A QUIETER KIND OF MESSAGING</span>
+          <h2>Good conversations, kept close.</h2>
+          <p>A simple space for the people and messages you want to keep up with.</p>
+        </div>
+        <div class="auth-brand-footer">
+          <span class="auth-brand-dot"></span>
+          <span>Private conversations, thoughtfully simple.</span>
+        </div>
       </div>
 
-      <form @submit.prevent="submitAuth">
-        <label>Username<input v-model="username" autocomplete="username" required /></label>
-        <label>Password<input v-model="password" type="password" autocomplete="current-password" required /></label>
-        <p v-if="authError" class="error">{{ authError }}</p>
-        <button class="primary" type="submit">{{ authMode === 'login' ? 'Sign in' : 'Create account' }}</button>
-      </form>
+      <div class="auth-form-panel">
+        <div class="auth-form-brand">
+          <span class="brand-mark small">C</span>
+          <strong>Chat Messenger</strong>
+        </div>
+        <div class="auth-form-heading">
+          <span class="auth-eyebrow">{{ authMode === 'login' ? 'WELCOME BACK' : 'GET STARTED' }}</span>
+          <h1>{{ authMode === 'login' ? 'Sign in' : 'Create your account' }}</h1>
+          <p class="auth-subtitle">{{ authMode === 'login' ? 'Pick up where your conversations left off.' : 'Set up an account to start a conversation.' }}</p>
+        </div>
+
+        <div class="auth-tabs">
+          <button :class="{ active: authMode === 'login' }" @click="authMode = 'login'">Sign in</button>
+          <button :class="{ active: authMode === 'register' }" @click="authMode = 'register'">Create account</button>
+        </div>
+
+        <form @submit.prevent="submitAuth">
+          <label>Username<input v-model="username" autocomplete="username" required /></label>
+          <label>Password<input v-model="password" type="password" autocomplete="current-password" required /></label>
+          <p v-if="authError" class="error">{{ authError }}</p>
+          <button class="primary" type="submit">{{ authMode === 'login' ? 'Sign in' : 'Create account' }}</button>
+        </form>
+      </div>
     </section>
 
     <section v-else class="chat-shell" :class="{ 'mobile-chat-open': mobileChatOpen }">
@@ -787,7 +816,10 @@ function rememberSearch(person) {
         </div>
 
         <div v-if="searchHistory.length" class="search-history">
-          <div class="section-heading"><span>Recent searches</span></div>
+          <div class="section-heading recent-searches-heading">
+            <span>Recent searches</span>
+            <button type="button" class="clear-search-history" aria-label="Clear recent searches" @click="clearSearchHistory">Clear</button>
+          </div>
           <div class="people-list">
             <button
               v-for="person in searchHistory"
