@@ -320,6 +320,8 @@ def push_status(request):
         }),
     )
     status_code = 200 if result["delivered"] > 0 and result["failed"] == 0 else 502
+    if status_code != 200:
+        result["detail"] = result["error"] or "Test notification could not be delivered."
     return Response(result, status=status_code)
 
 

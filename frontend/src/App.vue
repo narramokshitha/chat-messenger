@@ -162,7 +162,7 @@ async function api(path, options = {}) {
     credentials: 'include',
   })
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || 'Request failed')
+  if (!response.ok) throw new Error(data.detail || data.error || `Request failed (${response.status})`)
   return data
 }
 
