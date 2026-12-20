@@ -19,11 +19,14 @@
 
 .modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(22, 35, 46, 0.3); backdrop-filter: blur(5px); }
 .modal-card { width: min(440px, 100%); border: 1px solid var(--line); border-radius: 16px; padding: 24px; background: white; box-shadow: 0 24px 70px rgba(22, 35, 46, 0.18); }
+.profile-modal { max-height: calc(100vh - 40px); overflow-y: auto; }
 .modal-card h2 { margin: 0 0 7px; color: #263745; font-size: 19px; letter-spacing: -0.03em; }
 .modal-card > p { margin: 0 0 18px; color: #72808d; font-size: 12px; line-height: 1.5; }
 .modal-label { display: grid; gap: 7px; color: #435360; font-size: 12px; font-weight: 700; }
 .modal-label input { width: 100%; border: 1px solid #dfe5e9; border-radius: 9px; padding: 11px 12px; outline: none; background: #fff; }
 .modal-label input:focus { border-color: #8ca4b3; box-shadow: 0 0 0 3px rgba(66, 102, 125, 0.1); }
+.profile-password-fields { display: grid; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.profile-password-fields h3 { margin: 0; color: #435360; font-size: 13px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .secondary-button, .danger-button { min-height: 38px; border: 1px solid #e1e6e9; border-radius: 8px; padding: 0 12px; background: white; color: #52616e; font-size: 11px; font-weight: 700; }
 .secondary-button:hover { background: #f5f7f8; }

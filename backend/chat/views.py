@@ -3,7 +3,9 @@ from datetime import timedelta
 import emoji as emoji_utils
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.contrib.auth.models import User
 from django.db.models import Max, Prefetch
 from django.middleware.csrf import get_token
@@ -91,9 +93,32 @@ def update_profile(request):
     if len(display_name) > 150:
         return Response({"detail": "Display name must be 150 characters or fewer."}, status=400)
 
-    request.user.first_name = display_name
-    request.user.save(update_fields=["first_name"])
-    return Response(UserSerializer(request.user).data)
+    password_fields = ("current_password", "new_password", "confirm_password")
+    password_values = [request.data.get(field, "") for field in password_fields]
+    password_changed = any(password_values)
+    user = request.user
+    update_fields = ["first_name"]
+    user.first_name = display_name
+
+    if password_changed:
+        current_password, new_password, confirm_password = password_values
+        if not all(isinstance(value, str) and value for value in password_values):
+            return Response({"detail": "Enter your current password and both new password fields."}, status=400)
+        if not user.check_password(current_password):
+            return Response({"detail": "Current password is incorrect."}, status=400)
+        if new_password != confirm_password:
+            return Response({"detail": "New passwords do not match."}, status=400)
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as error:
+            return Response({"detail": " ".join(error.messages)}, status=400)
+        user.set_password(new_password)
+        update_fields.append("password")
+
+    user.save(update_fields=update_fields)
+    if password_changed:
+        update_session_auth_hash(request, user)
+    return Response(UserSerializer(user).data)
 
 
 @api_view(["POST"])

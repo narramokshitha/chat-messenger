@@ -253,6 +253,55 @@ class MessageFeatureApiTests(TestCase):
         self.assertEqual(response.json()["display_name"], "Alice Example")
         self.assertEqual(self.alice_client.get("/api/auth/me/").json()["display_name"], "Alice Example")
 
+    def test_profile_update_can_change_password_without_ending_current_session(self):
+        response = self.alice_client.patch(
+            "/api/auth/profile/",
+            data=json.dumps({
+                "display_name": "Alice Example",
+                "current_password": "password",
+                "new_password": "A-strong-new-password-7",
+                "confirm_password": "A-strong-new-password-7",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.alice.refresh_from_db()
+        self.assertTrue(self.alice.check_password("A-strong-new-password-7"))
+        self.assertEqual(self.alice_client.get("/api/auth/me/").status_code, 200)
+
+    def test_profile_update_rejects_incorrect_current_password(self):
+        response = self.alice_client.patch(
+            "/api/auth/profile/",
+            data=json.dumps({
+                "display_name": "Alice",
+                "current_password": "incorrect",
+                "new_password": "A-strong-new-password-7",
+                "confirm_password": "A-strong-new-password-7",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Current password is incorrect.")
+        self.alice.refresh_from_db()
+        self.assertTrue(self.alice.check_password("password"))
+
+    def test_profile_update_rejects_mismatched_new_passwords(self):
+        response = self.alice_client.patch(
+            "/api/auth/profile/",
+            data=json.dumps({
+                "display_name": "Alice",
+                "current_password": "password",
+                "new_password": "A-strong-new-password-7",
+                "confirm_password": "A-different-password-8",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "New passwords do not match.")
+
 
 class MessageReactionApiTests(TestCase):
     def setUp(self):

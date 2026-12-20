@@ -74,6 +74,9 @@ const composerInput = ref(null)
 const profileDialogOpen = ref(false)
 const profileName = ref('')
 const profileError = ref('')
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
 let composerSelectionStart = 0
 let composerSelectionEnd = 0
 let refreshTimer = null
@@ -257,15 +260,45 @@ async function openSearchResult(message) {
 function openProfileDialog() {
   profileName.value = displayName(user.value)
   profileError.value = ''
+  currentPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
   profileDialogOpen.value = true
+}
+
+function closeProfileDialog() {
+  profileDialogOpen.value = false
+  currentPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+  profileError.value = ''
 }
 
 async function saveProfile() {
   profileError.value = ''
+  const passwordFields = [currentPassword.value, newPassword.value, confirmPassword.value]
+  const changingPassword = passwordFields.some(Boolean)
+  if (changingPassword && passwordFields.some(value => !value)) {
+    profileError.value = 'Enter your current password and both new password fields.'
+    return
+  }
+  if (changingPassword && newPassword.value !== confirmPassword.value) {
+    profileError.value = 'New passwords do not match.'
+    return
+  }
+
   try {
+    const profileUpdate = { display_name: profileName.value }
+    if (changingPassword) {
+      Object.assign(profileUpdate, {
+        current_password: currentPassword.value,
+        new_password: newPassword.value,
+        confirm_password: confirmPassword.value,
+      })
+    }
     const updatedUser = await api('/api/auth/profile/', {
       method: 'PATCH',
-      body: JSON.stringify({ display_name: profileName.value }),
+      body: JSON.stringify(profileUpdate),
     })
     user.value = updatedUser
     conversations.value = conversations.value.map(conversation => ({
@@ -281,7 +314,7 @@ async function saveProfile() {
     messages.value = messages.value.map(message => (
       message.sender.id === updatedUser.id ? { ...message, sender: updatedUser } : message
     ))
-    profileDialogOpen.value = false
+    closeProfileDialog()
   } catch (error) {
     profileError.value = error.message
   }
@@ -1143,18 +1176,33 @@ function clearSearchHistory() {
       </section>
     </section>
 
-    <div v-if="profileDialogOpen" class="modal-backdrop" @click.self="profileDialogOpen = false">
-      <form class="modal-card" role="dialog" aria-modal="true" aria-labelledby="profile-dialog-title" @submit.prevent="saveProfile">
+    <div v-if="profileDialogOpen" class="modal-backdrop" @click.self="closeProfileDialog">
+      <form class="modal-card profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-dialog-title" @submit.prevent="saveProfile">
         <h2 id="profile-dialog-title">Your profile</h2>
         <p>Your display name is shown to people you chat with.</p>
         <label class="modal-label">
           Display name
           <input v-model="profileName" maxlength="150" autocomplete="name" required />
         </label>
+        <div class="profile-password-fields">
+          <h3>Change password</h3>
+          <label class="modal-label">
+            Current password
+            <input v-model="currentPassword" type="password" autocomplete="current-password" />
+          </label>
+          <label class="modal-label">
+            New password
+            <input v-model="newPassword" type="password" autocomplete="new-password" />
+          </label>
+          <label class="modal-label">
+            Confirm new password
+            <input v-model="confirmPassword" type="password" autocomplete="new-password" />
+          </label>
+        </div>
         <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
         <div class="modal-actions">
-          <button type="button" class="secondary-button" @click="profileDialogOpen = false">Cancel</button>
-          <button type="submit" class="primary">Save profile</button>
+          <button type="button" class="secondary-button" @click="closeProfileDialog">Cancel</button>
+          <button type="submit" class="primary">Save changes</button>
         </div>
       </form>
     </div>
