@@ -71,6 +71,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     self.conversation_id,
                     self.scope["user"].id,
                     kind,
+                    call_id,
                 )
             return
 

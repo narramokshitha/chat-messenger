@@ -401,7 +401,7 @@ def call_session(request, conversation_pk):
         f"chat_{conversation.pk}",
         {"type": "chat.call", "call": payload},
     )
-    send_call_notifications(conversation.id, request.user.id, call_kind)
+    send_call_notifications(conversation.id, request.user.id, call_kind, call.call_id)
     return Response({
         "active": True,
         "call_id": call.call_id,

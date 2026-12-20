@@ -14,7 +14,12 @@ self.addEventListener('push', event => {
       tag: payload.tag || 'chat-message',
       renotify: true,
       requireInteraction: String(payload.title || '').toLowerCase().includes('incoming'),
-      data: { url: payload.url || '/' },
+      data: {
+        url: payload.url || '/',
+        kind: payload.kind || '',
+        callId: payload.callId || '',
+        conversationId: payload.conversationId || '',
+      },
     })
   })())
 })

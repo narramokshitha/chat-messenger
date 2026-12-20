@@ -1017,13 +1017,22 @@ function declineCall() {
 
 async function openNotificationConversation() {
   const conversationId = Number(new URLSearchParams(window.location.search).get('conversation'))
-  if (!Number.isSafeInteger(conversationId) || conversationId < 1) return
+  const incomingCallId = new URLSearchParams(window.location.search).get('incomingCall')
+  if (!Number.isSafeInteger(conversationId) || conversationId < 1) {
+    if (incomingCallId) void pollCallSessions()
+    return
+  }
 
   const conversation = conversations.value.find(item => item.id === conversationId)
   if (!conversation) return
 
   window.history.replaceState({}, '', window.location.pathname)
   await openConversation(conversation)
+  if (incomingCallId) {
+    window.setTimeout(() => {
+      void pollCallSessions()
+    }, 500)
+  }
 }
 
 async function refreshConversationPresence(conversationId) {

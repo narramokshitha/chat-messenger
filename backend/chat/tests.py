@@ -851,7 +851,7 @@ class TypingConsumerTests(IsolatedAsyncioTestCase):
             "sdp": {"type": "offer", "sdp": "offer-data"},
         }))
 
-        mock_notify.assert_called_once_with(3, 7, "video")
+        mock_notify.assert_called_once_with(3, 7, "video", "call-123")
 
     async def test_call_signals_are_relayed_to_other_members_only(self):
         consumer = ChatConsumer()
