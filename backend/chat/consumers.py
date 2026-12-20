@@ -1,7 +1,7 @@
 import json
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
-from .models import Conversation, Message, UserAvatar
+from .models import AudioAttachment, Conversation, Message, UserAvatar
 
 
 def avatar_updated_at(user):
@@ -86,6 +86,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
             reply_to=reply_to,
         )
         sender = message.sender
+        reply_audio = (
+            AudioAttachment.objects.filter(message=reply_to).values("duration_ms").first()
+            if reply_to else None
+        )
         return {
             "id": message.id,
             "conversation": conversation.id,
@@ -111,6 +115,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     "avatar_updated_at": avatar_updated_at(reply_to.sender),
                 },
                 "content": reply_to.content,
+                "audio_url": (
+                    f"/api/conversations/{conversation.id}/messages/{reply_to.id}/audio/"
+                    if reply_audio else None
+                ),
+                "audio_duration_ms": reply_audio["duration_ms"] if reply_audio else None,
             } if reply_to else None,
             "reactions": [],
         }

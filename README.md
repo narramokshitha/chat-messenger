@@ -9,6 +9,7 @@ A full-stack real-time chat MVP built with Django REST Framework, Django Channel
 - User and conversation lists
 - Message history
 - Real-time WebSocket messaging
+- In-chat voice messages with recording and playback
 - Responsive chat interface
 
 ## Run locally

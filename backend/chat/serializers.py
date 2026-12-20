@@ -1,7 +1,7 @@
 from django.contrib.auth.models import User
 from rest_framework import serializers
 
-from .models import Conversation, ConversationReadState, Message, UserAvatar
+from .models import AudioAttachment, Conversation, ConversationReadState, Message, UserAvatar
 
 class UserSerializer(serializers.ModelSerializer):
     display_name = serializers.SerializerMethodField()
@@ -21,10 +21,13 @@ class UserSerializer(serializers.ModelSerializer):
         return cache[obj.pk]
 
 class MessageSerializer(serializers.ModelSerializer):
+    content = serializers.CharField(allow_blank=False)
     sender = UserSerializer(read_only=True)
     is_read = serializers.SerializerMethodField()
     reactions = serializers.SerializerMethodField()
     reply_to = serializers.SerializerMethodField()
+    audio_url = serializers.SerializerMethodField()
+    audio_duration_ms = serializers.SerializerMethodField()
     reply_to_id = serializers.PrimaryKeyRelatedField(
         queryset=Message.objects.all(),
         source="reply_to",
@@ -46,6 +49,8 @@ class MessageSerializer(serializers.ModelSerializer):
             "reactions",
             "reply_to",
             "reply_to_id",
+            "audio_url",
+            "audio_duration_ms",
         ]
         read_only_fields = ["id", "conversation", "sender", "created_at", "edited_at", "is_read", "reactions", "reply_to"]
 
@@ -54,6 +59,23 @@ class MessageSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"reply_to_id": "A reply target cannot be changed."})
         return attrs
 
+    @staticmethod
+    def get_audio_attachment(obj):
+        if "audio" not in obj._state.fields_cache:
+            obj._state.fields_cache["audio"] = (
+                AudioAttachment.objects.defer("audio_data").filter(message_id=obj.pk).first()
+            )
+        return obj._state.fields_cache["audio"]
+
+    def get_audio_url(self, obj):
+        if self.get_audio_attachment(obj) is None:
+            return None
+        return f"/api/conversations/{obj.conversation_id}/messages/{obj.pk}/audio/"
+
+    def get_audio_duration_ms(self, obj):
+        attachment = self.get_audio_attachment(obj)
+        return attachment.duration_ms if attachment else None
+
     def get_reply_to(self, obj):
         if obj.reply_to is None:
             return None
@@ -61,10 +83,16 @@ class MessageSerializer(serializers.ModelSerializer):
         if request is not None and request.user.is_authenticated:
             if request.user.pk in {user.pk for user in obj.reply_to.hidden_by.all()}:
                 return None
+        reply_audio = self.get_audio_attachment(obj.reply_to)
         return {
             "id": obj.reply_to_id,
             "sender": UserSerializer(obj.reply_to.sender, context=self.context).data,
             "content": obj.reply_to.content,
+            "audio_url": (
+                f"/api/conversations/{obj.reply_to.conversation_id}/messages/{obj.reply_to_id}/audio/"
+                if reply_audio else None
+            ),
+            "audio_duration_ms": reply_audio.duration_ms if reply_audio else None,
         }
 
     def get_reactions(self, obj):

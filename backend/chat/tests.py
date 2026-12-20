@@ -15,7 +15,7 @@ from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
 
 from .consumers import ChatConsumer
-from .models import Conversation, Message, MessageReaction, UserAvatar, UserPresence
+from .models import AudioAttachment, Conversation, Message, MessageReaction, UserAvatar, UserPresence
 
 
 class SessionCookieTests(TestCase):
@@ -176,6 +176,77 @@ class MessageApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["content"], "Hello")
         self.assertEqual(response.json()[0]["sender"]["id"], sender.id)
+
+
+class AudioMessageApiTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="password")
+        self.bob = User.objects.create_user(username="bob", password="password")
+        self.eve = User.objects.create_user(username="eve", password="password")
+        self.conversation = Conversation.objects.create()
+        self.conversation.members.add(self.alice, self.bob)
+        self.alice_client = Client()
+        self.alice_client.force_login(self.alice)
+        self.bob_client = Client()
+        self.bob_client.force_login(self.bob)
+        self.eve_client = Client()
+        self.eve_client.force_login(self.eve)
+
+    def upload_audio(self, client=None, duration_ms="1500", content=None, mime_type="audio/webm;codecs=opus"):
+        if content is None:
+            content = b"\x1a\x45\xdf\xa3voice-data"
+        upload = SimpleUploadedFile("voice.webm", content, content_type=mime_type)
+        return (client or self.alice_client).post(
+            f"/api/conversations/{self.conversation.pk}/audio/",
+            data={"audio": upload, "duration_ms": duration_ms},
+            content_type=MULTIPART_CONTENT,
+        )
+
+    def test_member_can_send_and_play_audio_message(self):
+        response = self.upload_audio()
+
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+        self.assertEqual(payload["content"], "")
+        self.assertEqual(payload["audio_duration_ms"], 1500)
+        self.assertIn(f"/messages/{payload['id']}/audio/", payload["audio_url"])
+        self.assertTrue(AudioAttachment.objects.filter(message_id=payload["id"]).exists())
+
+        history = self.bob_client.get(f"/api/conversations/{self.conversation.pk}/messages/")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.json()[0]["audio_url"], payload["audio_url"])
+        self.assertEqual(history.json()[0]["audio_duration_ms"], 1500)
+
+        playback = self.bob_client.get(payload["audio_url"])
+        self.assertEqual(playback.status_code, 200)
+        self.assertEqual(playback["Content-Type"], "audio/webm")
+        self.assertEqual(playback.content, b"\x1a\x45\xdf\xa3voice-data")
+        self.assertEqual(self.eve_client.get(payload["audio_url"]).status_code, 404)
+
+    def test_audio_messages_can_be_replied_to(self):
+        audio_response = self.upload_audio()
+        audio_message_id = audio_response.json()["id"]
+
+        reply_response = self.bob_client.post(
+            f"/api/conversations/{self.conversation.pk}/messages/",
+            data=json.dumps({"content": "I heard it", "reply_to_id": audio_message_id}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(reply_response.status_code, 201)
+        self.assertEqual(
+            reply_response.json()["reply_to"]["audio_url"],
+            audio_response.json()["audio_url"],
+        )
+
+    def test_audio_upload_rejects_bad_media_and_duration(self):
+        bad_media = self.upload_audio(content=b"not an audio file")
+        self.assertEqual(bad_media.status_code, 400)
+
+        too_long = self.upload_audio(duration_ms="120001")
+        self.assertEqual(too_long.status_code, 400)
+
+        self.assertEqual(Message.objects.count(), 0)
 
 
 class MessageFeatureApiTests(TestCase):

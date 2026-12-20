@@ -4,6 +4,7 @@ import EmojiPicker from './components/EmojiPicker.vue'
 
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
 const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
+const MAX_AUDIO_RECORDING_MS = 2 * 60 * 1000
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
 const CHAT_THEMES = [
   { id: "classic", label: "Classic" },
@@ -61,6 +62,9 @@ const chatError = ref('')
 const otherUserTyping = ref(false)
 const messageText = ref('')
 const sendingMessage = ref(false)
+const audioRecording = ref(false)
+const audioRecordingPending = ref(false)
+const recordingSeconds = ref(0)
 const socket = ref(null)
 const messagesElement = ref(null)
 const openMenuId = ref(null)
@@ -92,6 +96,14 @@ let lastTypingSentAt = 0
 let messageSearchRequestId = 0
 let userSearchRequestId = 0
 let userSearchTimer = null
+let mediaRecorder = null
+let mediaStream = null
+let audioChunks = []
+let audioRecordingTimer = null
+let audioRecordingStartedAt = 0
+let recordingConversationId = null
+let recordingReplyToId = null
+let discardAudioRecording = false
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -164,6 +176,7 @@ async function submitAuth() {
 }
 
 async function logout() {
+  cancelAudioRecording()
   await api('/api/auth/logout/', { method: 'POST' })
   closeSocket()
   closeProfileDialog()
@@ -607,9 +620,163 @@ function removeMessage(messageId) {
     .map(message => message.reply_to?.id === messageId ? { ...message, reply_to: null } : message)
 }
 
+function stopAudioStream() {
+  mediaStream?.getTracks().forEach(track => track.stop())
+  mediaStream = null
+}
+
+function stopAudioRecording() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop()
+}
+
+function cancelAudioRecording() {
+  discardAudioRecording = true
+  clearInterval(audioRecordingTimer)
+  audioRecordingTimer = null
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop()
+  } else {
+    stopAudioStream()
+    mediaRecorder = null
+    audioChunks = []
+    recordingConversationId = null
+    recordingReplyToId = null
+    audioRecording.value = false
+    recordingSeconds.value = 0
+    if (!audioRecordingPending.value) discardAudioRecording = false
+  }
+}
+
+function formatRecordingDuration(seconds) {
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
+  return `${minutes}:${String(remainingSeconds).padStart(2, '0')}`
+}
+
+async function toggleAudioRecording() {
+  if (audioRecording.value) {
+    stopAudioRecording()
+    return
+  }
+  if (audioRecordingPending.value || sendingMessage.value) return
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    chatError.value = 'Audio recording is not supported by this browser.'
+    return
+  }
+
+  const conversationId = activeConversation.value?.id
+  if (!conversationId) return
+  audioRecordingPending.value = true
+  discardAudioRecording = false
+  chatError.value = ''
+  let stream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (discardAudioRecording || activeConversation.value?.id !== conversationId) {
+      stream.getTracks().forEach(track => track.stop())
+      discardAudioRecording = false
+      return
+    }
+
+    mediaStream = stream
+    audioChunks = []
+    recordingConversationId = conversationId
+    recordingReplyToId = replyingTo.value?.id || null
+    audioRecordingStartedAt = Date.now()
+    recordingSeconds.value = 0
+    const mimeCandidates = [
+      'audio/webm;codecs=opus',
+      'audio/mp4;codecs=mp4a.40.2',
+      'audio/ogg;codecs=opus',
+      'audio/aac',
+    ]
+    const mimeType = mimeCandidates.find(type => MediaRecorder.isTypeSupported?.(type))
+    mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+    mediaRecorder.ondataavailable = event => {
+      if (event.data.size) audioChunks.push(event.data)
+    }
+    mediaRecorder.onerror = event => {
+      discardAudioRecording = true
+      chatError.value = `Audio recording failed: ${event.error?.message || 'Unknown recording error.'}`
+      stopAudioRecording()
+    }
+    mediaRecorder.onstop = () => {
+      const completedRecorder = mediaRecorder
+      const blob = new Blob(audioChunks, { type: completedRecorder?.mimeType || mimeType || 'audio/webm' })
+      const durationMs = Math.min(MAX_AUDIO_RECORDING_MS, Date.now() - audioRecordingStartedAt)
+      const shouldDiscard = discardAudioRecording
+      const targetConversationId = recordingConversationId
+      const replyToId = recordingReplyToId
+      clearInterval(audioRecordingTimer)
+      audioRecordingTimer = null
+      stopAudioStream()
+      mediaRecorder = null
+      audioChunks = []
+      recordingConversationId = null
+      recordingReplyToId = null
+      audioRecording.value = false
+      recordingSeconds.value = 0
+      discardAudioRecording = false
+      if (shouldDiscard) return
+      if (!blob.size) {
+        chatError.value = 'No audio was recorded. Please try again.'
+        return
+      }
+      void sendAudioMessage(blob, durationMs, targetConversationId, replyToId)
+    }
+    mediaRecorder.start()
+    audioRecording.value = true
+    audioRecordingTimer = window.setInterval(() => {
+      const elapsedMs = Date.now() - audioRecordingStartedAt
+      recordingSeconds.value = Math.floor(elapsedMs / 1000)
+      if (elapsedMs >= MAX_AUDIO_RECORDING_MS) stopAudioRecording()
+    }, 250)
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop())
+    if (mediaStream === stream) mediaStream = null
+    mediaRecorder = null
+    audioRecording.value = false
+    if (!discardAudioRecording) chatError.value = `Couldn't access the microphone: ${error.message}`
+    discardAudioRecording = false
+  } finally {
+    audioRecordingPending.value = false
+  }
+}
+
+async function sendAudioMessage(blob, durationMs, conversationId, replyToId) {
+  sendingMessage.value = true
+  chatError.value = ''
+  try {
+    const formData = new FormData()
+    const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+    formData.set('audio', blob, `voice-message.${extension}`)
+    formData.set('duration_ms', String(durationMs))
+    if (replyToId) formData.set('reply_to_id', String(replyToId))
+    const message = await api(`/api/conversations/${conversationId}/audio/`, {
+      method: 'POST',
+      body: formData,
+    })
+    if (activeConversation.value?.id !== conversationId) return
+    if (!messages.value.some(existing => existing.id === message.id)) {
+      messages.value.push(message)
+    }
+    if (replyingTo.value?.id === replyToId) replyingTo.value = null
+    await scrollToBottom()
+    await markConversationRead(conversationId)
+  } catch (error) {
+    chatError.value = `Couldn't send audio message: ${error.message}`
+  } finally {
+    sendingMessage.value = false
+  }
+}
+
+function audioMessageUrl(message) {
+  return `${API}${message.audio_url}`
+}
+
 async function sendMessage() {
   const content = messageText.value.trim()
-  if (!content || !activeConversation.value || sendingMessage.value) return
+  if (!content || !activeConversation.value || sendingMessage.value || audioRecording.value || audioRecordingPending.value) return
 
   const isEditing = Boolean(editingMessageId.value)
   const conversationId = activeConversation.value.id
@@ -880,6 +1047,9 @@ const activePresenceLabel = computed(() => {
 })
 
 watch(activeConversation, (conversation) => {
+  if (recordingConversationId && conversation?.id !== recordingConversationId) {
+    cancelAudioRecording()
+  }
   reactionPickerMessageId.value = null
   emojiPickerOpen.value = false
   messageMenuId.value = null
@@ -900,6 +1070,7 @@ watch(activeConversation, (conversation) => {
 })
 
 onBeforeUnmount(() => {
+  cancelAudioRecording()
   clearTimeout(userSearchTimer)
   closeSocket()
   clearInterval(refreshTimer)
@@ -1172,7 +1343,7 @@ function clearSearchHistory() {
               <span class="conversation-copy">
                 <strong>{{ conversationName(conversation) }}</strong>
                 <span class="conversation-preview">
-                  <small>{{ conversation.messages.at(-1)?.content || 'Start a conversation' }}</small>
+                  <small>{{ conversation.messages.at(-1)?.content || (conversation.messages.at(-1)?.audio_url ? '🎙️ Voice message' : 'Start a conversation') }}</small>
                   <span
                     v-if="conversation.unread_count"
                     class="unread-badge"
@@ -1256,9 +1427,18 @@ function clearSearchHistory() {
               >{{ displayName(message.sender) }}</small>
               <div v-if="message.reply_to" class="reply-preview">
                 <strong>{{ displayName(message.reply_to.sender) }}</strong>
-                <span>{{ message.reply_to.content }}</span>
+                <span>{{ message.reply_to.content || (message.reply_to.audio_url ? '🎙️ Voice message' : '') }}</span>
               </div>
-              <p>{{ message.content }}</p>
+              <audio
+                v-if="message.audio_url"
+                class="voice-message-player"
+                controls
+                preload="metadata"
+                crossorigin="use-credentials"
+                :src="audioMessageUrl(message)"
+                :aria-label="`Voice message from ${displayName(message.sender)}`"
+              ></audio>
+              <p v-if="message.content">{{ message.content }}</p>
               <div v-if="message.reactions?.length" class="message-reactions">
                 <button
                   v-for="reaction in message.reactions"
@@ -1301,9 +1481,9 @@ function clearSearchHistory() {
                     >···</button>
                     <div v-if="messageMenuId === message.id" class="message-actions-menu">
                       <button type="button" @click.stop="replyToMessage(message)">Reply</button>
-                      <button type="button" @click.stop="copyMessage(message)">Copy text</button>
+                      <button v-if="message.content" type="button" @click.stop="copyMessage(message)">Copy text</button>
                       <template v-if="message.sender.id === user.id">
-                        <button type="button" @click.stop="editMessage(message)">Edit message</button>
+                        <button v-if="!message.audio_url" type="button" @click.stop="editMessage(message)">Edit message</button>
                         <button type="button" class="danger-action" @click.stop="deleteMessageTarget = message; messageMenuId = null">Delete…</button>
                       </template>
                     </div>
@@ -1350,9 +1530,14 @@ function clearSearchHistory() {
           <div v-if="replyingTo || editingMessageId" class="composer-context">
             <span>
               <strong>{{ editingMessageId ? 'Editing message' : `Replying to ${displayName(replyingTo.sender)}` }}</strong>
-              <small v-if="replyingTo">{{ replyingTo.content }}</small>
+              <small v-if="replyingTo">{{ replyingTo.content || (replyingTo.audio_url ? '🎙️ Voice message' : '') }}</small>
             </span>
             <button type="button" aria-label="Cancel reply or edit" @click="cancelComposerAction">×</button>
+          </div>
+          <div v-if="audioRecording || audioRecordingPending" class="audio-recording-status" role="status">
+            <span class="audio-recording-pulse" aria-hidden="true"></span>
+            <span>{{ audioRecordingPending ? 'Waiting for microphone…' : `Recording ${formatRecordingDuration(recordingSeconds)} · tap stop to send` }}</span>
+            <button v-if="audioRecording" type="button" @click="cancelAudioRecording">Cancel</button>
           </div>
           <div class="composer-emoji">
             <button
@@ -1360,23 +1545,34 @@ function clearSearchHistory() {
               class="emoji-toggle"
               aria-label="Open emoji picker"
               :aria-expanded="emojiPickerOpen"
+              :disabled="audioRecording || audioRecordingPending || sendingMessage"
               @click="toggleEmojiPicker"
             >😊</button>
             <div v-if="emojiPickerOpen" class="emoji-picker-panel" role="dialog" aria-label="Insert an emoji">
               <EmojiPicker @select="insertEmoji" />
             </div>
           </div>
+          <button
+            type="button"
+            class="audio-record-button"
+            :class="{ recording: audioRecording }"
+            :disabled="sendingMessage || audioRecordingPending"
+            :aria-label="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
+            :title="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
+            @click="toggleAudioRecording"
+          >{{ audioRecording ? '■' : '🎙' }}</button>
           <input
             ref="composerInput"
             v-model="messageText"
             :placeholder="editingMessageId ? 'Edit your message' : replyingTo ? 'Write a reply' : 'Write a message'"
             autocomplete="off"
+            :disabled="audioRecording || audioRecordingPending || sendingMessage"
             @input="handleComposerInput"
             @click="rememberComposerSelection"
             @keyup="rememberComposerSelection"
             @select="rememberComposerSelection"
           />
-          <button type="submit" :disabled="sendingMessage" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
+          <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
         </form>
       </section>
     </section>

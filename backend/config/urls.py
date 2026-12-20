@@ -36,6 +36,8 @@ urlpatterns = [
     path("api/conversations/direct/", views.ConversationViewSet.as_view({"post": "direct"})),
     path("api/conversations/<int:conversation_pk>/presence/", views.conversation_presence),
     path("api/conversations/<int:pk>/", views.ConversationViewSet.as_view({"get": "retrieve", "delete": "destroy"})),
+    path("api/conversations/<int:conversation_pk>/audio/", views.send_audio_message),
+    path("api/conversations/<int:conversation_pk>/messages/<int:pk>/audio/", views.get_audio_message),
     path("api/conversations/<int:conversation_pk>/messages/read/", views.MessageViewSet.as_view({"post": "mark_read"})),
     path("api/conversations/<int:conversation_pk>/messages/<int:pk>/", views.MessageViewSet.as_view({"patch": "partial_update", "delete": "destroy"})),
     path("api/conversations/<int:conversation_pk>/messages/<int:pk>/hide/", views.MessageViewSet.as_view({"post": "hide"})),

@@ -10,6 +10,7 @@ from django.contrib.auth import authenticate, login, logout, update_session_auth
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.db.models import Max, Prefetch
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
@@ -22,6 +23,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .models import (
+    AudioAttachment,
     Conversation,
     ConversationReadState,
     Message,
@@ -39,7 +41,12 @@ def visible_messages_prefetch(user):
             Message.objects.exclude(hidden_by=user)
             .distinct()
             .select_related("sender", "reply_to", "reply_to__sender")
-            .prefetch_related("reactions__user", "reply_to__hidden_by")
+            .prefetch_related(
+                "reactions__user",
+                "reply_to__hidden_by",
+                Prefetch("audio", queryset=AudioAttachment.objects.defer("audio_data")),
+                Prefetch("reply_to__audio", queryset=AudioAttachment.objects.defer("audio_data")),
+            )
         ),
         to_attr="_visible_messages",
     )
@@ -284,7 +291,12 @@ class MessageViewSet(viewsets.ModelViewSet):
             .exclude(hidden_by=self.request.user)
             .distinct()
             .select_related("sender", "reply_to", "reply_to__sender")
-            .prefetch_related("reactions__user", "reply_to__hidden_by")
+            .prefetch_related(
+                "reactions__user",
+                "reply_to__hidden_by",
+                Prefetch("audio", queryset=AudioAttachment.objects.defer("audio_data")),
+                Prefetch("reply_to__audio", queryset=AudioAttachment.objects.defer("audio_data")),
+            )
         )
 
     def perform_create(self, serializer):
@@ -353,10 +365,94 @@ def search_messages(request):
         .exclude(hidden_by=request.user)
         .distinct()
         .select_related("sender", "reply_to", "reply_to__sender")
-        .prefetch_related("reactions__user", "reply_to__hidden_by")
+        .prefetch_related(
+            "reactions__user",
+            "reply_to__hidden_by",
+            Prefetch("audio", queryset=AudioAttachment.objects.defer("audio_data")),
+            Prefetch("reply_to__audio", queryset=AudioAttachment.objects.defer("audio_data")),
+        )
         .order_by("-created_at")[:20]
     )
     return Response(MessageSerializer(messages, many=True, context={"request": request}).data)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def send_audio_message(request, conversation_pk):
+    conversation = get_object_or_404(
+        Conversation.objects.filter(members=request.user),
+        pk=conversation_pk,
+    )
+    upload = request.FILES.get("audio")
+    if upload is None:
+        return Response({"detail": "Record an audio message first."}, status=400)
+    if upload.size == 0 or upload.size > 5 * 1024 * 1024:
+        return Response({"detail": "Audio must be larger than 0 bytes and no more than 5 MB."}, status=400)
+
+    mime_type = (upload.content_type or "").lower()
+    mime_base = mime_type.split(";", 1)[0].strip()
+    header = upload.read(12)
+    upload.seek(0)
+    valid_headers = {
+        "audio/webm": header.startswith(b"\x1a\x45\xdf\xa3"),
+        "audio/ogg": header.startswith(b"OggS"),
+        "audio/mp4": len(header) >= 8 and header[4:8] == b"ftyp",
+        "audio/aac": len(header) >= 2 and header[0] == 0xFF and header[1] & 0xF6 == 0xF0,
+    }
+    if mime_base not in valid_headers or not valid_headers[mime_base]:
+        return Response({"detail": "Audio must be a supported WebM, Ogg, MP4, or AAC recording."}, status=400)
+
+    try:
+        duration_ms = int(request.data.get("duration_ms", ""))
+    except (TypeError, ValueError):
+        return Response({"detail": "Audio duration is required."}, status=400)
+    if not 0 < duration_ms <= 120_000:
+        return Response({"detail": "Audio messages must be no longer than 2 minutes."}, status=400)
+
+    reply_to = None
+    reply_to_id = request.data.get("reply_to_id")
+    if reply_to_id:
+        reply_to = get_object_or_404(
+            Message.objects.filter(conversation=conversation).exclude(hidden_by=request.user),
+            pk=reply_to_id,
+        )
+
+    with transaction.atomic():
+        message = Message.objects.create(
+            conversation=conversation,
+            sender=request.user,
+            content="",
+            reply_to=reply_to,
+        )
+        AudioAttachment.objects.create(
+            message=message,
+            audio_data=bytes(upload.read()),
+            mime_type=mime_base,
+            duration_ms=duration_ms,
+        )
+
+    payload = MessageSerializer(message, context={"request": request}).data
+    async_to_sync(get_channel_layer().group_send)(
+        f"chat_{conversation.pk}",
+        {"type": "chat.message", "message": payload},
+    )
+    return Response(payload, status=201)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def get_audio_message(request, conversation_pk, pk):
+    message = get_object_or_404(
+        Message.objects.filter(conversation_id=conversation_pk, conversation__members=request.user)
+        .exclude(hidden_by=request.user),
+        pk=pk,
+    )
+    attachment = get_object_or_404(AudioAttachment, message=message)
+    response = HttpResponse(bytes(attachment.audio_data), content_type=attachment.mime_type)
+    response["Cache-Control"] = "private, max-age=300"
+    response["Content-Disposition"] = "inline"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @api_view(["POST"])

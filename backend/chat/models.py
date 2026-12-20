@@ -17,7 +17,7 @@ class Conversation(models.Model):
 class Message(models.Model):
     conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name="messages")
     sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name="messages")
-    content = models.TextField()
+    content = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(null=True, blank=True)
     reply_to = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="replies")
@@ -25,6 +25,13 @@ class Message(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class AudioAttachment(models.Model):
+    message = models.OneToOneField(Message, on_delete=models.CASCADE, related_name="audio")
+    audio_data = models.BinaryField()
+    mime_type = models.CharField(max_length=100)
+    duration_ms = models.PositiveIntegerField()
 
 
 class MessageReaction(models.Model):
