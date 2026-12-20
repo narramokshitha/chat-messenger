@@ -338,12 +338,24 @@ class MessageFeatureApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["detail"], "Username is already taken.")
 
-    def test_user_search_is_case_insensitive(self):
+    def test_exact_user_search_is_case_insensitive(self):
         response = self.alice_client.get("/api/users/search/?username=BOB")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["username"], "bob")
         self.assertEqual(response.json()["display_name"], "bob")
+
+    def test_prefix_user_search_returns_case_insensitive_matches(self):
+        User.objects.create_user(username="Bobby", password="password")
+        User.objects.create_user(username="bobcat", password="password")
+
+        response = self.alice_client.get("/api/users/search/?username=BO&prefix=true")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {person["username"].lower() for person in response.json()},
+            {"bob", "bobby", "bobcat"},
+        )
 
     def test_registration_rejects_username_that_only_differs_by_case(self):
         response = Client().post(

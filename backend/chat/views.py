@@ -402,10 +402,18 @@ def search_user(request):
     username = request.query_params.get("username", "").strip()
     if not username:
         return Response({"detail": "Enter a username."}, status=400)
+    if request.query_params.get("prefix") == "true":
+        if len(username) < 2:
+            return Response({"detail": "Enter at least 2 characters."}, status=400)
+        matches = (
+            User.objects.exclude(id=request.user.id)
+            .filter(username__istartswith=username)
+            .order_by("username", "pk")[:10]
+        )
+        return Response(UserSerializer(matches, many=True).data)
 
     matches = User.objects.exclude(id=request.user.id).filter(username__iexact=username).order_by("pk")
     person = matches.filter(username=username).first() or matches.first()
     if person is None:
         return Response({"detail": "Username not found."}, status=404)
-
     return Response(UserSerializer(person).data)

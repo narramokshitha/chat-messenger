@@ -405,6 +405,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   color: #bd4759;
   font-size: 13px;
 }
+.people-search-hint { margin: 4px 18px 8px; color: #83909a; font-size: 11px; }
 .message-search-results { display: grid; gap: 3px; margin: 0 10px 8px; }
 .message-search-result { display: grid; gap: 4px; width: 100%; border: 1px solid transparent; border-radius: 8px; padding: 9px 10px; background: transparent; color: #596873; text-align: left; }
 .message-search-result:hover { border-color: #e5eaed; background: white; }
@@ -452,7 +453,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   .people-search { grid-template-columns: minmax(0, 1fr) 54px; gap: 7px; margin: 0 16px 8px; }
   .people-search input { width: 100%; padding: 10px 12px; }
   .people-search button { height: 42px; }
-  .people-search-error { margin: 4px 16px 8px; }
+  .people-search-error, .people-search-hint { margin: 4px 16px 8px; }
   .chat-panel {
     position: absolute;
     inset: 0;

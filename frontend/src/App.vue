@@ -44,8 +44,8 @@ const password = ref('')
 const authError = ref('')
 const users = ref([])
 const searchQuery = ref('')
-const searchResult = ref(null)
 const searchError = ref('')
+const searchLoading = ref(false)
 const messageSearchQuery = ref('')
 const messageSearchResults = ref([])
 const messageSearchError = ref('')
@@ -87,6 +87,8 @@ let presenceTimer = null
 let typingTimer = null
 let lastTypingSentAt = 0
 let messageSearchRequestId = 0
+let userSearchRequestId = 0
+let userSearchTimer = null
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -167,7 +169,9 @@ async function logout() {
   conversations.value = []
   users.value = []
   searchQuery.value = ''
-  searchResult.value = null
+  clearTimeout(userSearchTimer)
+  userSearchRequestId += 1
+  searchLoading.value = false
   searchError.value = ''
   searchHistory.value = []
   messageSearchQuery.value = ''
@@ -201,20 +205,44 @@ async function loadWorkspace() {
 }
 
 async function searchUser() {
+  clearTimeout(userSearchTimer)
   searchError.value = ''
-  searchResult.value = null
   const usernameQuery = searchQuery.value.trim()
-  if (!usernameQuery) {
-    searchError.value = 'Enter a username.'
+  if (usernameQuery.length < 2) {
+    users.value = []
+    searchLoading.value = false
+    searchError.value = 'Enter at least 2 characters.'
     return
   }
 
+  const requestId = ++userSearchRequestId
+  searchLoading.value = true
   try {
-    searchResult.value = await api(`/api/users/search/?username=${encodeURIComponent(usernameQuery)}`)
-    rememberSearch(searchResult.value)
+    const matches = await api(`/api/users/search/?username=${encodeURIComponent(usernameQuery)}&prefix=true`)
+    if (requestId === userSearchRequestId) users.value = matches
   } catch (error) {
-    searchError.value = error.message
+    if (requestId === userSearchRequestId) {
+      users.value = []
+      searchError.value = error.message
+    }
+  } finally {
+    if (requestId === userSearchRequestId) searchLoading.value = false
   }
+}
+
+function searchUsersAsYouType() {
+  clearTimeout(userSearchTimer)
+  userSearchRequestId += 1
+  searchError.value = ''
+  users.value = []
+
+  const usernameQuery = searchQuery.value.trim()
+  searchLoading.value = usernameQuery.length >= 2
+  if (usernameQuery.length < 2) return
+
+  userSearchTimer = window.setTimeout(() => {
+    void searchUser()
+  }, 250)
 }
 
 async function searchMessages() {
@@ -406,8 +434,13 @@ async function startConversation(otherUser) {
       method: 'POST',
       body: JSON.stringify({ user_id: otherUser.id }),
     })
+    rememberSearch(otherUser)
+    clearTimeout(userSearchTimer)
+    userSearchRequestId += 1
     searchQuery.value = ''
-    searchResult.value = null
+    users.value = []
+    searchLoading.value = false
+    searchError.value = ''
     await openConversation(conversation)
     await loadWorkspace()
   } catch (error) {
@@ -847,6 +880,7 @@ watch(activeConversation, (conversation) => {
 
 onBeforeUnmount(() => {
   clearAvatarSelection()
+  clearTimeout(userSearchTimer)
   closeSocket()
   clearInterval(refreshTimer)
   clearInterval(presenceTimer)
@@ -993,19 +1027,34 @@ function clearSearchHistory() {
 
         <div class="section-heading"><span>Find a person</span></div>
         <form class="people-search" @submit.prevent="searchUser">
-          <input v-model="searchQuery" placeholder="Search by username" autocomplete="off" />
+          <input
+            v-model="searchQuery"
+            placeholder="Search by username"
+            autocomplete="off"
+            aria-controls="username-search-results"
+            aria-autocomplete="list"
+            @input="searchUsersAsYouType"
+          />
           <button type="submit" aria-label="Search username">Find</button>
         </form>
-        <p v-if="searchError" class="people-search-error">{{ searchError }}</p>
-        <div v-if="searchResult" class="people-list">
-          <button class="person" @click="startConversation(searchResult)">
+        <p v-if="searchError" class="people-search-error" role="alert">{{ searchError }}</p>
+        <p v-else-if="searchLoading" class="people-search-hint" role="status">Searching…</p>
+        <div v-if="users.length" id="username-search-results" class="people-list" role="listbox" aria-label="Username matches">
+          <button
+            v-for="person in users"
+            :key="person.id"
+            class="person"
+            role="option"
+            @click="startConversation(person)"
+          >
             <span class="avatar muted">
-              {{ avatarInitials(searchResult) }}
-              <img v-if="avatarUrl(searchResult)" :key="avatarUrl(searchResult)" :src="avatarUrl(searchResult)" alt="" @error="hideFailedAvatar" />
+              {{ avatarInitials(person) }}
+              <img v-if="avatarUrl(person)" :key="avatarUrl(person)" :src="avatarUrl(person)" alt="" @error="hideFailedAvatar" />
             </span>
-            <span>{{ displayName(searchResult) }}</span>
+            <span>{{ displayName(person) }}</span>
           </button>
         </div>
+        <p v-else-if="searchQuery.trim().length >= 2 && !searchLoading && !searchError" class="people-search-hint">No matching usernames.</p>
 
         <div v-if="searchHistory.length" class="search-history">
           <div class="section-heading recent-searches-heading">
