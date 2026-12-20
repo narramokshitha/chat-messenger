@@ -1,8 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-let activeAudioElement = null
-
 defineProps({
   src: { type: String, required: true },
   label: { type: String, required: true },
@@ -29,14 +27,14 @@ function handleAudioPlay() {
   const audio = audioElement.value
   if (!audio) return
 
-  if (activeAudioElement && activeAudioElement !== audio) activeAudioElement.pause()
-  activeAudioElement = audio
+  document.querySelectorAll('.voice-message-player audio').forEach(otherAudio => {
+    if (otherAudio !== audio && !otherAudio.paused) otherAudio.pause()
+  })
   isPlaying.value = true
 }
 
 function handleAudioPause() {
   isPlaying.value = false
-  if (activeAudioElement === audioElement.value) activeAudioElement = null
 }
 
 function handleAudioError() {
@@ -67,21 +65,19 @@ function seekAudio(event) {
   if (audio && Number.isFinite(audio.duration)) audio.currentTime = Number(event.target.value)
 }
 
-onBeforeUnmount(() => {
-  const audio = audioElement.value
-  audio?.pause()
-  if (activeAudioElement === audio) activeAudioElement = null
-})
+onBeforeUnmount(() => audioElement.value?.pause())
 </script>
 
 <template>
   <div class="voice-message-player" :class="{ 'is-playing': isPlaying, 'has-error': playbackError }">
     <audio
       ref="audioElement"
+      controls
       preload="metadata"
       crossorigin="use-credentials"
       :src="src"
       @play="handleAudioPlay"
+      @playing="handleAudioPlay"
       @pause="handleAudioPause"
       @timeupdate="currentTime = $event.target.currentTime"
       @loadedmetadata="updateDuration"
