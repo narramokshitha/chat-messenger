@@ -373,6 +373,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .composer input:focus { box-shadow: none; }
 .composer > button { width: 42px; height: 42px; border: 0; border-radius: 11px; background: var(--chat-accent); color: white; font-size: 17px; box-shadow: 0 2px 5px color-mix(in srgb, var(--chat-accent), transparent 78%); }
 .composer > button:hover { transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 4px 9px color-mix(in srgb, var(--chat-accent), transparent 72%); }
+.composer > button:disabled { cursor: wait; opacity: 0.7; transform: none; }
 
 .people-search {
   display: grid;

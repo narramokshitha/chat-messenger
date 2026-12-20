@@ -60,6 +60,7 @@ const messages = ref([])
 const chatError = ref('')
 const otherUserTyping = ref(false)
 const messageText = ref('')
+const sendingMessage = ref(false)
 const socket = ref(null)
 const messagesElement = ref(null)
 const openMenuId = ref(null)
@@ -551,6 +552,7 @@ function connectSocket(conversationId) {
       return
     }
 
+    if (messages.value.some(existing => existing.id === message.id)) return
     messages.value.push(message)
     await scrollToBottom()
     await markConversationRead(message.conversation)
@@ -598,13 +600,16 @@ function removeMessage(messageId) {
 
 async function sendMessage() {
   const content = messageText.value.trim()
-  if (!content || !activeConversation.value) return
+  if (!content || !activeConversation.value || sendingMessage.value) return
 
   const isEditing = Boolean(editingMessageId.value)
+  const conversationId = activeConversation.value.id
+  const replyId = replyingTo.value?.id
+  sendingMessage.value = true
   try {
     if (isEditing) {
       const response = await api(
-        `/api/conversations/${activeConversation.value.id}/messages/${editingMessageId.value}/`,
+        `/api/conversations/${conversationId}/messages/${editingMessageId.value}/`,
         { method: 'PATCH', body: JSON.stringify({ content }) },
       )
       replaceMessage(response)
@@ -615,21 +620,28 @@ async function sendMessage() {
       if (socket.value?.readyState === WebSocket.OPEN) {
         socket.value.send(JSON.stringify(payload))
       } else {
-        await api(`/api/conversations/${activeConversation.value.id}/messages/`, {
+        await api(`/api/conversations/${conversationId}/messages/`, {
           method: 'POST',
           body: JSON.stringify(payload),
         })
-        await loadMessages(activeConversation.value.id)
+        if (activeConversation.value?.id === conversationId) await loadMessages(conversationId)
       }
-      replyingTo.value = null
     }
-    messageText.value = ''
-    composerSelectionStart = 0
-    composerSelectionEnd = 0
-    emojiPickerOpen.value = false
+    if (
+      activeConversation.value?.id === conversationId
+      && messageText.value.trim() === content
+    ) {
+      messageText.value = ''
+      composerSelectionStart = 0
+      composerSelectionEnd = 0
+      emojiPickerOpen.value = false
+      if (replyingTo.value?.id === replyId) replyingTo.value = null
+    }
     chatError.value = ''
   } catch (error) {
     chatError.value = `Couldn't ${isEditing ? 'update' : 'send'} message: ${error.message}`
+  } finally {
+    sendingMessage.value = false
   }
 }
 
@@ -1327,7 +1339,7 @@ function clearSearchHistory() {
             @keyup="rememberComposerSelection"
             @select="rememberComposerSelection"
           />
-          <button type="submit" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ editingMessageId ? '✓' : '➤' }}</button>
+          <button type="submit" :disabled="sendingMessage" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
         </form>
       </section>
     </section>
