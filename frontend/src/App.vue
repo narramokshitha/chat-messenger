@@ -180,9 +180,10 @@ async function refreshPushNotificationState() {
 }
 
 async function enablePushNotifications() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    throw new Error('Push notifications are not supported by this browser.')
-  }
+  if (!window.isSecureContext) throw new Error('Open ChatHub using HTTPS before enabling notifications.')
+  if (!('serviceWorker' in navigator)) throw new Error('Push notifications require a supported browser with service-worker support.')
+  if (!('PushManager' in window)) throw new Error('Push notifications are not supported by this mobile browser.')
+  if (!('Notification' in window)) throw new Error('Notification permission is not supported by this mobile browser.')
   if (!pushNotificationsConfigured.value) {
     throw new Error('Push notifications are not configured on the server yet.')
   }
@@ -1448,7 +1449,7 @@ function clearSearchHistory() {
             type="button"
             class="notification-button"
             :class="{ enabled: pushNotificationsEnabled }"
-            :disabled="pushNotificationsBusy || !pushNotificationsSupported || !pushConfigChecked || (pushConfigChecked && !pushNotificationsConfigured)"
+            :disabled="pushNotificationsBusy"
             :aria-label="pushNotificationsEnabled ? 'Disable push notifications' : 'Enable push notifications'"
             :title="pushNotificationsEnabled
               ? 'Disable push notifications'
@@ -1471,6 +1472,7 @@ function clearSearchHistory() {
           </button>
           <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
         </div>
+        <p v-if="pushNotificationsError" class="notification-error" role="alert">{{ pushNotificationsError }}</p>
         <p v-if="avatarError" class="profile-avatar-error" role="alert">{{ avatarError }}</p>
 
         <div class="section-heading"><span>Find a person</span></div>
