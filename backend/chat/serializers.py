@@ -4,19 +4,61 @@ from rest_framework import serializers
 from .models import Conversation, ConversationReadState, Message
 
 class UserSerializer(serializers.ModelSerializer):
+    display_name = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "username", "first_name", "last_name"]
+        fields = ["id", "username", "first_name", "last_name", "display_name"]
+
+    def get_display_name(self, obj):
+        return obj.first_name.strip() or obj.username
 
 class MessageSerializer(serializers.ModelSerializer):
     sender = UserSerializer(read_only=True)
     is_read = serializers.SerializerMethodField()
     reactions = serializers.SerializerMethodField()
+    reply_to = serializers.SerializerMethodField()
+    reply_to_id = serializers.PrimaryKeyRelatedField(
+        queryset=Message.objects.all(),
+        source="reply_to",
+        required=False,
+        allow_null=True,
+        write_only=True,
+    )
 
     class Meta:
         model = Message
-        fields = ["id", "conversation", "sender", "content", "created_at", "is_read", "reactions"]
-        read_only_fields = ["id", "conversation", "sender", "created_at", "is_read", "reactions"]
+        fields = [
+            "id",
+            "conversation",
+            "sender",
+            "content",
+            "created_at",
+            "edited_at",
+            "is_read",
+            "reactions",
+            "reply_to",
+            "reply_to_id",
+        ]
+        read_only_fields = ["id", "conversation", "sender", "created_at", "edited_at", "is_read", "reactions", "reply_to"]
+
+    def validate(self, attrs):
+        if self.instance is not None and "reply_to" in attrs:
+            raise serializers.ValidationError({"reply_to_id": "A reply target cannot be changed."})
+        return attrs
+
+    def get_reply_to(self, obj):
+        if obj.reply_to is None:
+            return None
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            if request.user.pk in {user.pk for user in obj.reply_to.hidden_by.all()}:
+                return None
+        return {
+            "id": obj.reply_to_id,
+            "sender": UserSerializer(obj.reply_to.sender).data,
+            "content": obj.reply_to.content,
+        }
 
     def get_reactions(self, obj):
         request = self.context.get("request")
@@ -50,7 +92,7 @@ class MessageSerializer(serializers.ModelSerializer):
 
 class ConversationSerializer(serializers.ModelSerializer):
     members = UserSerializer(many=True, read_only=True)
-    messages = MessageSerializer(many=True, read_only=True)
+    messages = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -69,4 +111,19 @@ class ConversationSerializer(serializers.ModelSerializer):
             .first()
             or 0
         )
-        return obj.messages.filter(id__gt=last_read_message_id).exclude(sender=request.user).count()
+        return (
+            obj.messages.filter(id__gt=last_read_message_id)
+            .exclude(sender=request.user)
+            .exclude(hidden_by=request.user)
+            .distinct()
+            .count()
+        )
+
+    def get_messages(self, obj):
+        request = self.context.get("request")
+        messages = getattr(obj, "_visible_messages", None)
+        if messages is None:
+            messages = obj.messages.all()
+            if request is not None and request.user.is_authenticated:
+                messages = messages.exclude(hidden_by=request.user)
+        return MessageSerializer(messages, many=True, context=self.context).data

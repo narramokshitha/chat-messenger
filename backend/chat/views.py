@@ -3,11 +3,13 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.db.models import Max
+from django.db.models import Max, Prefetch
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
@@ -18,6 +20,19 @@ from .models import (
     MessageReaction,
 )
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
+
+
+def visible_messages_prefetch(user):
+    return Prefetch(
+        "messages",
+        queryset=(
+            Message.objects.exclude(hidden_by=user)
+            .distinct()
+            .select_related("sender", "reply_to", "reply_to__sender")
+            .prefetch_related("reactions__user", "reply_to__hidden_by")
+        ),
+        to_attr="_visible_messages",
+    )
 
 
 @api_view(["GET"])
@@ -63,6 +78,21 @@ def me(request):
     return Response(UserSerializer(request.user).data)
 
 
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def update_profile(request):
+    display_name = request.data.get("display_name")
+    if not isinstance(display_name, str) or not display_name.strip():
+        return Response({"detail": "Display name is required."}, status=400)
+    display_name = display_name.strip()
+    if len(display_name) > 150:
+        return Response({"detail": "Display name must be 150 characters or fewer."}, status=400)
+
+    request.user.first_name = display_name
+    request.user.save(update_fields=["first_name"])
+    return Response(UserSerializer(request.user).data)
+
+
 @api_view(["GET"])
 def users(request):
     if not request.user.is_authenticated:
@@ -77,7 +107,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return (
             Conversation.objects.filter(members=self.request.user)
-            .prefetch_related("members", "messages__sender", "messages__reactions__user")
+            .prefetch_related("members", visible_messages_prefetch(self.request.user))
             .distinct()
         )
 
@@ -109,8 +139,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
             conversation.members.add(request.user, other)
         conversation = Conversation.objects.prefetch_related(
             "members",
-            "messages__sender",
-            "messages__reactions__user",
+            visible_messages_prefetch(request.user),
         ).get(pk=conversation.pk)
         return Response(ConversationSerializer(conversation, context={"request": request}).data)
 
@@ -123,13 +152,46 @@ class MessageViewSet(viewsets.ModelViewSet):
         conversation_id = self.kwargs.get("conversation_pk")
         return (
             Message.objects.filter(conversation_id=conversation_id, conversation__members=self.request.user)
-            .select_related("sender")
-            .prefetch_related("reactions__user")
+            .exclude(hidden_by=self.request.user)
+            .distinct()
+            .select_related("sender", "reply_to", "reply_to__sender")
+            .prefetch_related("reactions__user", "reply_to__hidden_by")
         )
 
     def perform_create(self, serializer):
         conversation = Conversation.objects.get(id=self.kwargs["conversation_pk"], members=self.request.user)
+        reply_to = serializer.validated_data.get("reply_to")
+        if reply_to is not None and reply_to.conversation_id != conversation.id:
+            raise ValidationError({"reply_to_id": "Replies must reference a message in this conversation."})
         serializer.save(sender=self.request.user, conversation=conversation)
+
+    def perform_update(self, serializer):
+        if serializer.instance.sender_id != self.request.user.id:
+            raise PermissionDenied("You can only edit your own messages.")
+
+        message = serializer.save(edited_at=timezone.now())
+        payload = MessageSerializer(message, context={"request": self.request}).data
+        async_to_sync(get_channel_layer().group_send)(
+            f"chat_{message.conversation_id}",
+            {"type": "chat.message_update", "message": payload},
+        )
+
+    def perform_destroy(self, instance):
+        if instance.sender_id != self.request.user.id:
+            raise PermissionDenied("You can only delete your own messages.")
+
+        message_id = instance.id
+        conversation_id = instance.conversation_id
+        instance.delete()
+        async_to_sync(get_channel_layer().group_send)(
+            f"chat_{conversation_id}",
+            {"type": "chat.message_delete", "message_id": message_id},
+        )
+
+    def hide(self, request, conversation_pk=None, pk=None):
+        message = self.get_object()
+        message.hidden_by.add(request.user)
+        return Response(status=204)
 
     def mark_read(self, request, conversation_pk=None):
         conversation = get_object_or_404(Conversation.objects.filter(members=request.user), pk=conversation_pk)
@@ -146,6 +208,26 @@ class MessageViewSet(viewsets.ModelViewSet):
             last_read_message_id__lt=last_read_message_id,
         ).update(last_read_message_id=last_read_message_id)
         return Response(status=204)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def search_messages(request):
+    query = request.query_params.get("q", "").strip()
+    if not query:
+        return Response({"detail": "Enter a search term."}, status=400)
+    if len(query) > 100:
+        return Response({"detail": "Search terms must be 100 characters or fewer."}, status=400)
+
+    messages = (
+        Message.objects.filter(conversation__members=request.user, content__icontains=query)
+        .exclude(hidden_by=request.user)
+        .distinct()
+        .select_related("sender", "reply_to", "reply_to__sender")
+        .prefetch_related("reactions__user", "reply_to__hidden_by")
+        .order_by("-created_at")[:20]
+    )
+    return Response(MessageSerializer(messages, many=True, context={"request": request}).data)
 
 
 @api_view(["POST"])

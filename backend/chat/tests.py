@@ -63,6 +63,141 @@ class MessageApiTests(TestCase):
         self.assertEqual(response.json()[0]["sender"]["id"], sender.id)
 
 
+class MessageFeatureApiTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="password")
+        self.bob = User.objects.create_user(username="bob", password="password")
+        self.eve = User.objects.create_user(username="eve", password="password")
+        self.conversation = Conversation.objects.create()
+        self.conversation.members.add(self.alice, self.bob)
+        self.message = Message.objects.create(
+            conversation=self.conversation,
+            sender=self.alice,
+            content="Original message",
+        )
+        self.alice_client = Client()
+        self.alice_client.force_login(self.alice)
+        self.bob_client = Client()
+        self.bob_client.force_login(self.bob)
+
+    def message_url(self, message_id):
+        return f"/api/conversations/{self.conversation.id}/messages/{message_id}/"
+
+    def test_member_can_reply_to_message_in_same_conversation(self):
+        response = self.bob_client.post(
+            f"/api/conversations/{self.conversation.id}/messages/",
+            data=json.dumps({"content": "A reply", "reply_to_id": self.message.id}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["reply_to"]["id"], self.message.id)
+        self.assertEqual(response.json()["reply_to"]["content"], "Original message")
+
+    def test_reply_cannot_reference_message_in_another_conversation(self):
+        other_conversation = Conversation.objects.create()
+        other_conversation.members.add(self.alice, self.eve)
+        other_message = Message.objects.create(
+            conversation=other_conversation,
+            sender=self.eve,
+            content="Other conversation",
+        )
+
+        response = self.alice_client.post(
+            f"/api/conversations/{self.conversation.id}/messages/",
+            data=json.dumps({"content": "Invalid reply", "reply_to_id": other_message.id}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.conversation.messages.filter(content="Invalid reply").exists())
+
+    def test_only_message_sender_can_edit_and_edit_time_is_returned(self):
+        response = self.alice_client.patch(
+            self.message_url(self.message.id),
+            data=json.dumps({"content": "Edited message"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["content"], "Edited message")
+        self.assertIsNotNone(response.json()["edited_at"])
+
+        response = self.bob_client.patch(
+            self.message_url(self.message.id),
+            data=json.dumps({"content": "Unauthorized edit"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.message.refresh_from_db()
+        self.assertEqual(self.message.content, "Edited message")
+
+    def test_member_can_hide_message_for_self_without_deleting_it(self):
+        response = self.bob_client.post(f"{self.message_url(self.message.id)}hide/")
+
+        self.assertEqual(response.status_code, 204)
+        hidden_messages = self.bob_client.get(
+            f"/api/conversations/{self.conversation.id}/messages/",
+        )
+        visible_messages = self.alice_client.get(
+            f"/api/conversations/{self.conversation.id}/messages/",
+        )
+        self.assertEqual(hidden_messages.json(), [])
+        self.assertEqual(len(visible_messages.json()), 1)
+        self.assertTrue(Message.objects.filter(pk=self.message.id).exists())
+        conversation_response = self.bob_client.get("/api/conversations/")
+        self.assertEqual(conversation_response.json()[0]["messages"], [])
+
+    def test_only_sender_can_delete_message_for_everyone(self):
+        response = self.bob_client.delete(self.message_url(self.message.id))
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Message.objects.filter(pk=self.message.id).exists())
+
+        response = self.alice_client.delete(self.message_url(self.message.id))
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(Message.objects.filter(pk=self.message.id).exists())
+
+    def test_message_search_is_limited_to_visible_member_messages(self):
+        match = Message.objects.create(
+            conversation=self.conversation,
+            sender=self.bob,
+            content="Searchable phrase",
+        )
+        other_conversation = Conversation.objects.create()
+        other_conversation.members.add(self.eve)
+        Message.objects.create(
+            conversation=other_conversation,
+            sender=self.eve,
+            content="Searchable phrase",
+        )
+
+        response = self.alice_client.get("/api/messages/search/?q=Searchable")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([message["id"] for message in response.json()], [match.id])
+
+        self.alice_client.post(f"{self.message_url(match.id)}hide/")
+
+        response = self.alice_client.get("/api/messages/search/?q=Searchable")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+
+        response = self.bob_client.get("/api/messages/search/?q=Searchable")
+        self.assertEqual([message["id"] for message in response.json()], [match.id])
+
+    def test_profile_update_returns_display_name(self):
+        response = self.alice_client.patch(
+            "/api/auth/profile/",
+            data=json.dumps({"display_name": "Alice Example"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["display_name"], "Alice Example")
+        self.assertEqual(self.alice_client.get("/api/auth/me/").json()["display_name"], "Alice Example")
+
+
 class MessageReactionApiTests(TestCase):
     def setUp(self):
         self.sender = User.objects.create_user(username="alice", password="password")
@@ -227,6 +362,27 @@ class TypingConsumerTests(IsolatedAsyncioTestCase):
 
         consumer.send.assert_awaited_once_with(
             text_data=json.dumps({"type": "reaction", **event}),
+        )
+
+    async def test_message_update_events_are_sent_to_the_websocket(self):
+        consumer = ChatConsumer()
+        consumer.send = AsyncMock()
+        message = {"id": 3, "content": "Edited"}
+
+        await consumer.chat_message_update({"message": message})
+
+        consumer.send.assert_awaited_once_with(
+            text_data=json.dumps({"type": "message_update", "message": message}),
+        )
+
+    async def test_message_delete_events_are_sent_to_the_websocket(self):
+        consumer = ChatConsumer()
+        consumer.send = AsyncMock()
+
+        await consumer.chat_message_delete({"message_id": 3})
+
+        consumer.send.assert_awaited_once_with(
+            text_data=json.dumps({"type": "message_delete", "message_id": 3}),
         )
 
 

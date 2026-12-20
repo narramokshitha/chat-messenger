@@ -30,7 +30,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         content = data.get("content", "").strip()
         if content:
-            message = await self.create_message(content)
+            message = await self.create_message(content, data.get("reply_to_id"))
+            if message.get("type") == "error":
+                await self.send(text_data=json.dumps(message))
+                return
             await self.channel_layer.group_send(self.room_group_name, {"type": "chat.message", "message": message})
 
     async def chat_typing(self, event):
@@ -48,12 +51,59 @@ class ChatConsumer(AsyncWebsocketConsumer):
             })
         )
 
+    async def chat_message_update(self, event):
+        await self.send(text_data=json.dumps({"type": "message_update", "message": event["message"]}))
+
+    async def chat_message_delete(self, event):
+        await self.send(text_data=json.dumps({"type": "message_delete", "message_id": event["message_id"]}))
+
     @database_sync_to_async
     def is_member(self):
         return Conversation.objects.filter(id=self.conversation_id, members=self.scope["user"]).exists()
 
     @database_sync_to_async
-    def create_message(self, content):
+    def create_message(self, content, reply_to_id=None):
         conversation = Conversation.objects.get(id=self.conversation_id)
-        message = Message.objects.create(conversation=conversation, sender=self.scope["user"], content=content)
-        return {"id": message.id, "conversation": conversation.id, "sender": {"id": message.sender.id, "username": message.sender.username, "first_name": message.sender.first_name, "last_name": message.sender.last_name}, "content": message.content, "created_at": message.created_at.isoformat(), "reactions": []}
+        reply_to = None
+        if reply_to_id is not None:
+            try:
+                reply_to = Message.objects.select_related("sender").get(
+                    id=reply_to_id,
+                    conversation=conversation,
+                )
+            except (Message.DoesNotExist, TypeError, ValueError):
+                return {"type": "error", "detail": "Reply target not found in this conversation."}
+
+        message = Message.objects.create(
+            conversation=conversation,
+            sender=self.scope["user"],
+            content=content,
+            reply_to=reply_to,
+        )
+        sender = message.sender
+        return {
+            "id": message.id,
+            "conversation": conversation.id,
+            "sender": {
+                "id": sender.id,
+                "username": sender.username,
+                "first_name": sender.first_name,
+                "last_name": sender.last_name,
+                "display_name": sender.first_name.strip() or sender.username,
+            },
+            "content": message.content,
+            "created_at": message.created_at.isoformat(),
+            "edited_at": None,
+            "reply_to": {
+                "id": reply_to.id,
+                "sender": {
+                    "id": reply_to.sender.id,
+                    "username": reply_to.sender.username,
+                    "first_name": reply_to.sender.first_name,
+                    "last_name": reply_to.sender.last_name,
+                    "display_name": reply_to.sender.first_name.strip() or reply_to.sender.username,
+                },
+                "content": reply_to.content,
+            } if reply_to else None,
+            "reactions": [],
+        }

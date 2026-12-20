@@ -47,6 +47,10 @@ const users = ref([])
 const searchQuery = ref('')
 const searchResult = ref(null)
 const searchError = ref('')
+const messageSearchQuery = ref('')
+const messageSearchResults = ref([])
+const messageSearchError = ref('')
+const messageSearchSubmitted = ref(false)
 const conversations = ref([])
 const activeConversation = ref(null)
 const mobileChatOpen = ref(false)
@@ -57,15 +61,23 @@ const messageText = ref('')
 const socket = ref(null)
 const messagesElement = ref(null)
 const openMenuId = ref(null)
+const messageMenuId = ref(null)
+const replyingTo = ref(null)
+const editingMessageId = ref(null)
+const deleteMessageTarget = ref(null)
 const reactionPickerMessageId = ref(null)
 const chatTheme = ref("classic")
 const emojiPickerOpen = ref(false)
 const composerInput = ref(null)
+const profileDialogOpen = ref(false)
+const profileName = ref('')
+const profileError = ref('')
 let composerSelectionStart = 0
 let composerSelectionEnd = 0
 let refreshTimer = null
 let typingTimer = null
 let lastTypingSentAt = 0
+let messageSearchRequestId = 0
 const searchHistory = ref([])
 
 function getCookie(name) {
@@ -139,8 +151,19 @@ async function logout() {
   searchResult.value = null
   searchError.value = ''
   searchHistory.value = []
+  messageSearchQuery.value = ''
+  messageSearchResults.value = []
+  messageSearchError.value = ''
+  messageSearchSubmitted.value = false
+  messageSearchRequestId += 1
   activeConversation.value = null
   chatError.value = ''
+  messageText.value = ''
+  replyingTo.value = null
+  editingMessageId.value = null
+  messageMenuId.value = null
+  deleteMessageTarget.value = null
+  profileDialogOpen.value = false
   clearInterval(refreshTimer)
 }
 
@@ -171,6 +194,85 @@ async function searchUser() {
     rememberSearch(searchResult.value)
   } catch (error) {
     searchError.value = error.message
+  }
+}
+
+async function searchMessages() {
+  messageSearchError.value = ''
+  messageSearchResults.value = []
+  const requestId = ++messageSearchRequestId
+  const query = messageSearchQuery.value.trim()
+  if (!query) {
+    messageSearchSubmitted.value = false
+    messageSearchError.value = 'Enter a search term.'
+    return
+  }
+
+  messageSearchSubmitted.value = true
+  try {
+    const results = await api(`/api/messages/search/?q=${encodeURIComponent(query)}`)
+    if (requestId === messageSearchRequestId) messageSearchResults.value = results
+  } catch (error) {
+    if (requestId === messageSearchRequestId) messageSearchError.value = error.message
+  }
+}
+
+function resetMessageSearch() {
+  messageSearchRequestId += 1
+  messageSearchError.value = ''
+  messageSearchResults.value = []
+  messageSearchSubmitted.value = false
+}
+
+async function openSearchResult(message) {
+  const conversation = conversations.value.find(item => item.id === message.conversation)
+  if (!conversation) {
+    messageSearchError.value = 'That conversation is no longer available.'
+    return
+  }
+
+  await openConversation(conversation)
+  await nextTick()
+  const target = messagesElement.value?.querySelector(`[data-message-id="${message.id}"]`)
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  if (target) {
+    target.classList.add('search-highlight')
+    window.setTimeout(() => target.classList.remove('search-highlight'), 1800)
+  }
+  messageSearchResults.value = []
+  messageSearchQuery.value = ''
+}
+
+function openProfileDialog() {
+  profileName.value = displayName(user.value)
+  profileError.value = ''
+  profileDialogOpen.value = true
+}
+
+async function saveProfile() {
+  profileError.value = ''
+  try {
+    const updatedUser = await api('/api/auth/profile/', {
+      method: 'PATCH',
+      body: JSON.stringify({ display_name: profileName.value }),
+    })
+    user.value = updatedUser
+    conversations.value = conversations.value.map(conversation => ({
+      ...conversation,
+      members: conversation.members.map(member => member.id === updatedUser.id ? updatedUser : member),
+    }))
+    if (activeConversation.value) {
+      activeConversation.value = {
+        ...activeConversation.value,
+        members: activeConversation.value.members.map(member => member.id === updatedUser.id ? updatedUser : member),
+      }
+    }
+    messages.value = messages.value.map(message => (
+      message.sender.id === updatedUser.id ? { ...message, sender: updatedUser } : message
+    ))
+    profileDialogOpen.value = false
+  } catch (error) {
+    profileError.value = error.message
   }
 }
 
@@ -249,6 +351,21 @@ function connectSocket(conversationId) {
       return
     }
 
+    if (message.type === 'message_update') {
+      replaceMessage(message.message)
+      return
+    }
+
+    if (message.type === 'message_delete') {
+      removeMessage(message.message_id)
+      return
+    }
+
+    if (message.type === 'error') {
+      chatError.value = message.detail
+      return
+    }
+
     if (message.type === 'reaction') {
       const target = messages.value.find(item => item.id === message.message_id)
       if (target) {
@@ -289,23 +406,114 @@ function closeSocket() {
   otherUserTyping.value = false
 }
 
+function replaceMessage(updatedMessage) {
+  const index = messages.value.findIndex(message => message.id === updatedMessage.id)
+  if (index !== -1) messages.value[index] = updatedMessage
+  messages.value = messages.value.map(message => (
+    message.reply_to?.id === updatedMessage.id
+      ? { ...message, reply_to: { ...message.reply_to, content: updatedMessage.content, sender: updatedMessage.sender } }
+      : message
+  ))
+}
+
+function removeMessage(messageId) {
+  messages.value = messages.value
+    .filter(message => message.id !== messageId)
+    .map(message => message.reply_to?.id === messageId ? { ...message, reply_to: null } : message)
+}
+
 async function sendMessage() {
   const content = messageText.value.trim()
   if (!content || !activeConversation.value) return
 
-  if (socket.value?.readyState === WebSocket.OPEN) {
-    socket.value.send(JSON.stringify({ content }))
-  } else {
-    await api(`/api/conversations/${activeConversation.value.id}/messages/`, {
-      method: 'POST',
-      body: JSON.stringify({ content }),
-    })
-    await loadMessages(activeConversation.value.id)
+  const isEditing = Boolean(editingMessageId.value)
+  try {
+    if (isEditing) {
+      const response = await api(
+        `/api/conversations/${activeConversation.value.id}/messages/${editingMessageId.value}/`,
+        { method: 'PATCH', body: JSON.stringify({ content }) },
+      )
+      replaceMessage(response)
+      editingMessageId.value = null
+    } else {
+      const payload = { content }
+      if (replyingTo.value) payload.reply_to_id = replyingTo.value.id
+      if (socket.value?.readyState === WebSocket.OPEN) {
+        socket.value.send(JSON.stringify(payload))
+      } else {
+        await api(`/api/conversations/${activeConversation.value.id}/messages/`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+        await loadMessages(activeConversation.value.id)
+      }
+      replyingTo.value = null
+    }
+    messageText.value = ''
+    composerSelectionStart = 0
+    composerSelectionEnd = 0
+    emojiPickerOpen.value = false
+    chatError.value = ''
+  } catch (error) {
+    chatError.value = `Couldn't ${isEditing ? 'update' : 'send'} message: ${error.message}`
   }
+}
+
+function replyToMessage(message) {
+  replyingTo.value = message
+  editingMessageId.value = null
+  messageText.value = ''
+  messageMenuId.value = null
+  nextTick(() => composerInput.value?.focus())
+}
+
+function editMessage(message) {
+  editingMessageId.value = message.id
+  replyingTo.value = null
+  messageText.value = message.content
+  messageMenuId.value = null
+  nextTick(() => {
+    composerInput.value?.focus()
+    composerInput.value?.setSelectionRange(messageText.value.length, messageText.value.length)
+  })
+}
+
+async function copyMessage(message) {
+  try {
+    await navigator.clipboard.writeText(message.content)
+    messageMenuId.value = null
+    chatError.value = ''
+  } catch (error) {
+    chatError.value = `Couldn't copy message: ${error.message}`
+  }
+}
+
+async function deleteMessageFor(mode) {
+  const message = deleteMessageTarget.value
+  if (!message || !activeConversation.value) return
+
+  try {
+    const url = `/api/conversations/${activeConversation.value.id}/messages/${message.id}/`
+    if (mode === 'hide') {
+      await api(`${url}hide/`, { method: 'POST' })
+    } else {
+      await api(url, { method: 'DELETE' })
+    }
+    removeMessage(message.id)
+    if (replyingTo.value?.id === message.id) replyingTo.value = null
+    deleteMessageTarget.value = null
+    await loadWorkspace()
+  } catch (error) {
+    chatError.value = `Couldn't delete message: ${error.message}`
+  }
+}
+
+function cancelComposerAction() {
+  replyingTo.value = null
+  editingMessageId.value = null
   messageText.value = ''
   composerSelectionStart = 0
   composerSelectionEnd = 0
-  emojiPickerOpen.value = false
 }
 
 function rememberComposerSelection(event) {
@@ -352,8 +560,23 @@ async function scrollToBottom() {
 function conversationName(conversation) {
   const names = conversation.members
     .filter(member => member.id !== user.value?.id)
-    .map(member => member.username)
+    .map(displayName)
   return names.join(', ') || 'Chat'
+}
+
+function displayName(person) {
+  return person?.display_name || person?.first_name?.trim() || person?.username || 'User'
+}
+
+function conversationLabel(conversationId) {
+  const conversation = conversations.value.find(item => item.id === conversationId)
+  return conversation ? conversationName(conversation) : 'Conversation'
+}
+
+function avatarInitials(person) {
+  const name = displayName(person)
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('')
+  return initials.toUpperCase()
 }
 
 function areMessagesGrouped(first, second) {
@@ -439,6 +662,12 @@ const lastOutgoingMessageId = computed(() =>
 watch(activeConversation, (conversation) => {
   reactionPickerMessageId.value = null
   emojiPickerOpen.value = false
+  messageMenuId.value = null
+  if (editingMessageId.value || replyingTo.value) {
+    editingMessageId.value = null
+    replyingTo.value = null
+    messageText.value = ''
+  }
   if (conversation) {
     document.title = `${conversationName(conversation)} — Chat Messenger`
     chatTheme.value = loadChatTheme(conversation.id)
@@ -539,8 +768,9 @@ function rememberSearch(person) {
         </header>
 
         <div class="profile">
-          <span class="avatar">{{ user.username.slice(0, 1).toUpperCase() }}</span>
-          <span class="profile-copy"><small>Signed in as</small><strong>{{ user.username }}</strong></span>
+          <span class="avatar">{{ avatarInitials(user) }}</span>
+          <span class="profile-copy"><small>Signed in as</small><strong>{{ displayName(user) }}</strong></span>
+          <button class="profile-edit-button" type="button" aria-label="Edit profile" @click="openProfileDialog">Edit</button>
         </div>
 
         <div class="section-heading"><span>Find a person</span></div>
@@ -551,8 +781,8 @@ function rememberSearch(person) {
         <p v-if="searchError" class="people-search-error">{{ searchError }}</p>
         <div v-if="searchResult" class="people-list">
           <button class="person" @click="startConversation(searchResult)">
-            <span class="avatar muted">{{ searchResult.username.slice(0, 1).toUpperCase() }}</span>
-            <span>{{ searchResult.username }}</span>
+            <span class="avatar muted">{{ avatarInitials(searchResult) }}</span>
+            <span>{{ displayName(searchResult) }}</span>
           </button>
         </div>
 
@@ -565,11 +795,32 @@ function rememberSearch(person) {
               class="person"
               @click="startConversation(person)"
             >
-              <span class="avatar muted">{{ person.username.slice(0, 1).toUpperCase() }}</span>
-              <span>{{ person.username }}</span>
+              <span class="avatar muted">{{ avatarInitials(person) }}</span>
+              <span>{{ displayName(person) }}</span>
             </button>
           </div>
         </div>
+
+        <div class="section-heading"><span>Search messages</span></div>
+        <form class="people-search message-search-form" @submit.prevent="searchMessages">
+          <input v-model="messageSearchQuery" placeholder="Search all conversations" autocomplete="off" @input="resetMessageSearch" />
+          <button type="submit" aria-label="Search messages">Search</button>
+        </form>
+        <p v-if="messageSearchError" class="people-search-error" role="alert">{{ messageSearchError }}</p>
+        <div v-if="messageSearchResults.length" class="message-search-results">
+          <button
+            v-for="result in messageSearchResults"
+            :key="result.id"
+            type="button"
+            class="message-search-result"
+            @click="openSearchResult(result)"
+          >
+            <strong>{{ displayName(result.sender) }} · {{ conversationLabel(result.conversation) }}</strong>
+            <span>{{ result.content }}</span>
+            <small>{{ formatMessageTime(result.created_at) }}</small>
+          </button>
+        </div>
+        <p v-else-if="messageSearchSubmitted && !messageSearchError" class="message-search-empty">No matching messages.</p>
 
         <div class="section-heading conversations-heading">
           <span>Recent chats</span>
@@ -583,7 +834,7 @@ function rememberSearch(person) {
             :class="{ selected: activeConversation?.id === conversation.id }"
           >
             <button class="conversation" @click="openConversation(conversation)">
-              <span class="avatar">{{ conversationName(conversation).slice(0, 1).toUpperCase() }}</span>
+              <span class="avatar">{{ avatarInitials({ display_name: conversationName(conversation) }) }}</span>
               <span class="conversation-copy">
                 <strong>{{ conversationName(conversation) }}</strong>
                 <span class="conversation-preview">
@@ -617,7 +868,7 @@ function rememberSearch(person) {
       <section class="chat-panel" :class="`theme-${chatTheme}`">
         <header class="chat-header">
           <button class="mobile-back-button" aria-label="Back to chats" @click="mobileChatOpen = false">←</button>
-          <div class="avatar">{{ activeName.slice(0, 1).toUpperCase() }}</div>
+          <div class="avatar">{{ avatarInitials({ display_name: activeName }) }}</div>
           <div class="chat-title">
             <strong>{{ activeName }}</strong>
             <small>{{ activeConversation ? 'Private conversation' : 'Your conversations' }}</small>
@@ -649,6 +900,7 @@ function rememberSearch(person) {
             v-for="(message, index) in messages"
             :key="message.id"
             class="message-row"
+            :data-message-id="message.id"
             :class="{
               own: message.sender.id === user.id,
               'group-start': isMessageGroupStart(index),
@@ -659,7 +911,11 @@ function rememberSearch(person) {
               <small
                 v-if="message.sender.id !== user.id && isMessageGroupStart(index)"
                 class="message-author"
-              >{{ message.sender.username }}</small>
+              >{{ displayName(message.sender) }}</small>
+              <div v-if="message.reply_to" class="reply-preview">
+                <strong>{{ displayName(message.reply_to.sender) }}</strong>
+                <span>{{ message.reply_to.content }}</span>
+              </div>
               <p>{{ message.content }}</p>
               <div v-if="message.reactions?.length" class="message-reactions">
                 <button
@@ -701,8 +957,26 @@ function rememberSearch(person) {
                   <EmojiPicker @select="emoji => toggleReaction(message, emoji)" />
                 </div>
               </div>
-              <small v-if="isMessageGroupEnd(index)" class="message-meta">
+              <div class="message-actions">
+                <button
+                  type="button"
+                  class="message-actions-trigger"
+                  :aria-label="`Actions for message from ${displayName(message.sender)}`"
+                  :aria-expanded="messageMenuId === message.id"
+                  @click.stop="messageMenuId = messageMenuId === message.id ? null : message.id"
+                >···</button>
+                <div v-if="messageMenuId === message.id" class="message-actions-menu">
+                  <button type="button" @click.stop="replyToMessage(message)">Reply</button>
+                  <button type="button" @click.stop="copyMessage(message)">Copy text</button>
+                  <template v-if="message.sender.id === user.id">
+                    <button type="button" @click.stop="editMessage(message)">Edit message</button>
+                    <button type="button" class="danger-action" @click.stop="deleteMessageTarget = message; messageMenuId = null">Delete…</button>
+                  </template>
+                </div>
+              </div>
+              <small v-if="isMessageGroupEnd(index) || message.edited_at" class="message-meta">
                 <time :datetime="message.created_at">{{ formatMessageTime(message.created_at) }}</time>
+                <span v-if="message.edited_at" class="message-edited">Edited</span>
                 <span v-if="message.id === lastOutgoingMessageId" class="message-status">
                   {{ message.is_read ? 'Seen' : 'Sent' }}
                 </span>
@@ -722,6 +996,13 @@ function rememberSearch(person) {
         </div>
 
         <form v-if="activeConversation" class="composer" @submit.prevent="sendMessage">
+          <div v-if="replyingTo || editingMessageId" class="composer-context">
+            <span>
+              <strong>{{ editingMessageId ? 'Editing message' : `Replying to ${displayName(replyingTo.sender)}` }}</strong>
+              <small v-if="replyingTo">{{ replyingTo.content }}</small>
+            </span>
+            <button type="button" aria-label="Cancel reply or edit" @click="cancelComposerAction">×</button>
+          </div>
           <div class="composer-emoji">
             <button
               type="button"
@@ -737,16 +1018,44 @@ function rememberSearch(person) {
           <input
             ref="composerInput"
             v-model="messageText"
-            placeholder="Write a message"
+            :placeholder="editingMessageId ? 'Edit your message' : replyingTo ? 'Write a reply' : 'Write a message'"
             autocomplete="off"
             @input="handleComposerInput"
             @click="rememberComposerSelection"
             @keyup="rememberComposerSelection"
             @select="rememberComposerSelection"
           />
-          <button type="submit" aria-label="Send message">➤</button>
+          <button type="submit" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ editingMessageId ? '✓' : '➤' }}</button>
         </form>
       </section>
     </section>
+
+    <div v-if="profileDialogOpen" class="modal-backdrop" @click.self="profileDialogOpen = false">
+      <form class="modal-card" role="dialog" aria-modal="true" aria-labelledby="profile-dialog-title" @submit.prevent="saveProfile">
+        <h2 id="profile-dialog-title">Your profile</h2>
+        <p>Your display name is shown to people you chat with.</p>
+        <label class="modal-label">
+          Display name
+          <input v-model="profileName" maxlength="150" autocomplete="name" required />
+        </label>
+        <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
+        <div class="modal-actions">
+          <button type="button" class="secondary-button" @click="profileDialogOpen = false">Cancel</button>
+          <button type="submit" class="primary">Save profile</button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="deleteMessageTarget" class="modal-backdrop" @click.self="deleteMessageTarget = null">
+      <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="delete-message-title">
+        <h2 id="delete-message-title">Delete this message?</h2>
+        <p>Choose whether to remove it just for you or for everyone in the conversation.</p>
+        <div class="modal-actions delete-actions">
+          <button type="button" class="secondary-button" @click="deleteMessageTarget = null">Cancel</button>
+          <button type="button" class="secondary-button" @click="deleteMessageFor('hide')">Hide for me</button>
+          <button type="button" class="danger-button" @click="deleteMessageFor('everyone')">Delete for everyone</button>
+        </div>
+      </section>
+    </div>
   </main>
 </template>
