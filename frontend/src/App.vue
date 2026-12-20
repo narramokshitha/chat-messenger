@@ -192,7 +192,7 @@ async function refreshPushNotificationState() {
   try {
     const registration = await navigator.serviceWorker.getRegistration('/')
     const subscription = await registration?.pushManager.getSubscription()
-    pushNotificationsEnabled.value = Boolean(subscription)
+    pushNotificationsEnabled.value = Boolean(subscription) && Notification.permission === 'granted'
   } catch (error) {
     pushNotificationsError.value = `Couldn't check notification settings: ${error.message}`
   }
@@ -213,16 +213,19 @@ async function enablePushNotifications() {
     throw new Error('On iPhone or iPad, add ChatHub to your Home Screen before enabling notifications.')
   }
 
-  if (Notification.permission === 'denied') {
-    throw new Error('Notifications are blocked. Open Chrome notification settings for this site and allow Notifications.')
+  let permission = Notification.permission
+  if (permission === 'denied') {
+    throw new Error('Notifications are blocked in Chrome. Open the site’s permission settings and allow Notifications, then reload and try again.')
+  }
+  if (permission !== 'granted') {
+    permission = await Notification.requestPermission()
+  }
+  if (permission !== 'granted' || Notification.permission !== 'granted') {
+    throw new Error('Notification permission was not granted in Chrome. Check Android Settings → Apps → Chrome → Notifications.')
   }
 
-  const permission = Notification.permission === 'granted'
-    ? 'granted'
-    : await Notification.requestPermission()
-  if (permission !== 'granted') throw new Error('Notification permission was not granted.')
-
   const registration = await navigator.serviceWorker.register('/service-worker.js')
+  await navigator.serviceWorker.ready
   const existingSubscription = await registration.pushManager.getSubscription()
   const subscription = existingSubscription || await registration.pushManager.subscribe({
     userVisibleOnly: true,
