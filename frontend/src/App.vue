@@ -1,12 +1,11 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
-const RAILWAY_API_URL = "https://accurate-harmony-production-56114fa0.up.railway.app"
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
 
-const API = import.meta.env.VITE_API_URL || (
-  window.location.protocol === "https:" ? RAILWAY_API_URL : `http://${window.location.hostname}:8000`
-)
+const API = window.location.protocol === "https:"
+  ? window.location.origin
+  : (import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`)
 const WS_URL = import.meta.env.VITE_WS_URL || (
   window.location.protocol === "https:" ? RAILWAY_WS_URL : `ws://${window.location.hostname}:8000`
 )
@@ -213,9 +212,23 @@ async function refreshActiveMessages() {
   }
 }
 
-function connectSocket(conversationId) {
+async function connectSocket(conversationId) {
   closeSocket()
-  socket.value = new WebSocket(`${WS_URL}/ws/chat/${conversationId}/`)
+  try {
+    const { ticket } = await api(
+      `/api/auth/ws-ticket/?conversation_id=${conversationId}`,
+      { method: 'POST' },
+    )
+    if (activeConversation.value?.id !== conversationId) return
+
+    const socketUrl = new URL(`${WS_URL}/ws/chat/${conversationId}/`)
+    socketUrl.searchParams.set('ticket', ticket)
+    socket.value = new WebSocket(socketUrl)
+  } catch (error) {
+    chatError.value = `Couldn't connect to real-time chat: ${error.message}`
+    return
+  }
+
   socket.value.onopen = () => {
     if (messageText.value.trim()) sendTypingIndicator(messageText.value)
   }

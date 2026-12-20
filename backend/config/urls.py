@@ -21,6 +21,7 @@ from chat import views
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/csrf/", views.csrf),
+    path("api/auth/ws-ticket/", views.websocket_ticket),
     path("api/auth/register/", views.register),
     path("api/auth/login/", views.login_view),
     path("api/auth/logout/", views.logout_view),
