@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import EmojiPicker from './components/EmojiPicker.vue'
+import VoiceMessagePlayer from './components/VoiceMessagePlayer.vue'
 
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
 const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
@@ -1517,15 +1518,12 @@ function clearSearchHistory() {
                 <strong>{{ displayName(message.reply_to.sender) }}</strong>
                 <span>{{ message.reply_to.content || (message.reply_to.audio_url ? '🎙️ Voice message' : '') }}</span>
               </div>
-              <audio
+              <VoiceMessagePlayer
                 v-if="message.audio_url"
-                class="voice-message-player"
-                controls
-                preload="metadata"
-                crossorigin="use-credentials"
+                :key="message.id"
                 :src="audioMessageUrl(message)"
-                :aria-label="`Voice message from ${displayName(message.sender)}`"
-              ></audio>
+                :label="`voice message from ${displayName(message.sender)}`"
+              />
               <p v-if="message.content">{{ message.content }}</p>
               <div v-if="message.reactions?.length" class="message-reactions">
                 <button

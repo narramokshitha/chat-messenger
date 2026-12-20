@@ -269,7 +269,24 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .message-row.own .message-bubble { border-color: transparent; border-radius: 15px 15px 5px 15px; background: var(--chat-bubble-own); color: white; box-shadow: 0 2px 5px color-mix(in srgb, var(--chat-bubble-own), transparent 84%); }
 .message-row.own:not(.group-start) .message-bubble { border-top-right-radius: 6px; }
 .message-bubble p { margin: 2px 0 0; font-size: 13px; line-height: 1.58; overflow-wrap: anywhere; }
-.voice-message-player { display: block; width: min(320px, 100%); height: 32px; margin-top: 4px; }
+.voice-message-player { display: flex; align-items: center; gap: 9px; width: min(320px, 100%); min-height: 36px; margin-top: 4px; border-radius: 999px; padding: 3px 9px 3px 4px; background: rgba(66, 102, 125, 0.08); color: #42667d; }
+.voice-message-player audio { display: none; }
+.voice-play-button { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border: 0; border-radius: 50%; padding: 0; background: var(--chat-accent); color: white; }
+.voice-play-button:hover { filter: brightness(0.94); }
+.voice-play-button svg { width: 16px; height: 16px; fill: currentColor; }
+.voice-seek { min-width: 24px; height: 18px; flex: 1 1 auto; margin: 0; appearance: none; background: transparent; cursor: pointer; }
+.voice-seek::-webkit-slider-runnable-track { height: 3px; border-radius: 99px; background: linear-gradient(to right, currentColor var(--audio-progress), rgba(66, 102, 125, 0.2) var(--audio-progress)); }
+.voice-seek::-moz-range-track { height: 3px; border-radius: 99px; background: rgba(66, 102, 125, 0.2); }
+.voice-seek::-moz-range-progress { height: 3px; border-radius: 99px; background: currentColor; }
+.voice-seek::-webkit-slider-thumb { width: 9px; height: 9px; margin-top: -3px; appearance: none; border: 0; border-radius: 50%; background: currentColor; }
+.voice-seek::-moz-range-thumb { width: 9px; height: 9px; border: 0; border-radius: 50%; background: currentColor; }
+.voice-seek:disabled { cursor: default; opacity: 0.6; }
+.voice-time { flex: 0 0 auto; color: inherit; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.message-row.own .voice-message-player { background: rgba(255, 255, 255, 0.16); color: white; }
+.message-row.own .voice-play-button { background: rgba(255, 255, 255, 0.22); color: white; }
+.message-row.own .voice-seek::-webkit-slider-runnable-track { background: linear-gradient(to right, currentColor var(--audio-progress), rgba(255, 255, 255, 0.3) var(--audio-progress)); }
+.message-row.own .voice-seek::-moz-range-track { background: rgba(255, 255, 255, 0.3); }
+.message-row.own .voice-seek::-moz-range-progress { background: currentColor; }
 .message-author { display: block; margin-bottom: 4px; color: #42667d; font-size: 11px; font-weight: 700; }
 .reply-preview { display: grid; gap: 3px; margin: 0 0 8px; border-left: 2px solid #7894a5; border-radius: 3px 6px 6px 3px; padding: 6px 9px; background: rgba(66, 102, 125, 0.07); }
 .reply-preview strong { color: #42667d; font-size: 10px; }
