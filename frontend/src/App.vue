@@ -136,6 +136,7 @@ let activeCallConversationId = null
 let ringtoneContext = null
 let ringtoneTimer = null
 let callPollTimer = null
+let outgoingCallTimer = null
 const callSocketConnections = new Map()
 const callSocketReconnectTimers = new Map()
 let activeSocketReconnectTimer = null
@@ -705,6 +706,21 @@ function startRingtone() {
   ringtoneTimer = window.setInterval(playRingtonePattern, 2200)
 }
 
+function startOutgoingCallTimeout() {
+  if (outgoingCallTimer) clearTimeout(outgoingCallTimer)
+  outgoingCallTimer = window.setTimeout(() => {
+    outgoingCallTimer = null
+    endCall('no_answer')
+  }, 60_000)
+}
+
+function stopOutgoingCallTimeout() {
+  if (outgoingCallTimer) {
+    clearTimeout(outgoingCallTimer)
+    outgoingCallTimer = null
+  }
+}
+
 function stopRingtone() {
   if (ringtoneTimer) {
     clearInterval(ringtoneTimer)
@@ -776,6 +792,7 @@ async function startCall(kind) {
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`
     callState.value = 'outgoing'
     startRingtone()
+    startOutgoingCallTimeout()
     const stream = await getCallMedia(kind)
     attachLocalMedia(stream)
     callPeerConnection = createCallPeerConnection()
@@ -788,13 +805,15 @@ async function startCall(kind) {
       call_kind: kind,
       sdp: callPeerConnection.localDescription,
     })
-    await api(`/api/calls/${activeConversation.value.id}/`, {
+    void api(`/api/calls/${activeConversation.value.id}/`, {
       method: 'POST',
       body: JSON.stringify({
         call_id: activeCallId,
         call_kind: kind,
         sdp: callPeerConnection.localDescription,
       }),
+    }).catch(() => {
+      // WebSocket/WebRTC signaling remains the primary call path.
     })
   } catch (error) {
     endCall('failed')
@@ -887,6 +906,7 @@ async function handleCallSignal(call) {
   if (call.call_id !== activeCallId) return
   if (call.type === 'call_answer') {
     stopRingtone()
+    stopOutgoingCallTimeout()
     if (!callPeerConnection) return
     await callPeerConnection.setRemoteDescription(call.sdp)
     callState.value = 'connected'
@@ -904,6 +924,7 @@ async function handleCallSignal(call) {
 
 function endCall(reason = 'ended', notifyPeer = true) {
   stopRingtone()
+  stopOutgoingCallTimeout()
   if (notifyPeer && activeCallId) {
     sendCallSignal({
       type: 'call_end',
@@ -931,6 +952,7 @@ function endCall(reason = 'ended', notifyPeer = true) {
   if (remoteVideo.value) remoteVideo.value.srcObject = null
   if (reason === 'busy') chatError.value = 'The other user is busy.'
   if (reason === 'declined') chatError.value = 'Call declined.'
+  if (reason === 'no_answer') chatError.value = 'No answer.'
   if (reason === 'connection_failed') chatError.value = 'Call connection failed.'
 }
 
