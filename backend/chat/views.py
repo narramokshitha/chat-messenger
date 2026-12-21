@@ -531,11 +531,6 @@ class MessageViewSet(viewsets.ModelViewSet):
         if reply_to is not None and reply_to.conversation_id != conversation.id:
             raise ValidationError({"reply_to_id": "Replies must reference a message in this conversation."})
         message = serializer.save(sender=self.request.user, conversation=conversation)
-        payload = MessageSerializer(message, context={"request": self.request}).data
-        async_to_sync(get_channel_layer().group_send)(
-            f"chat_{conversation.id}",
-            {"type": "chat.message", "message": payload},
-        )
         send_message_notifications(conversation.id, self.request.user.id, message.content)
 
     def perform_update(self, serializer):
