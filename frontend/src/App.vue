@@ -137,6 +137,7 @@ let ringtoneContext = null
 let ringtoneTimer = null
 let callPollTimer = null
 let outgoingCallTimer = null
+let conversationGesture = null
 const callSocketConnections = new Map()
 const callSocketReconnectTimers = new Map()
 let activeSocketReconnectTimer = null
@@ -670,6 +671,31 @@ async function openConversation(conversation) {
   void refreshConversationPresence(conversation.id)
   await loadMessages(conversation.id)
   connectSocket(conversation.id)
+}
+
+function startConversationGesture(event) {
+  conversationGesture = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    moved: false,
+  }
+}
+
+function moveConversationGesture(event) {
+  if (!conversationGesture || conversationGesture.pointerId !== event.pointerId) return
+  const deltaX = event.clientX - conversationGesture.startX
+  const deltaY = event.clientY - conversationGesture.startY
+  if (Math.abs(deltaX) > 8 || Math.abs(deltaY) > 8) conversationGesture.moved = true
+}
+
+function openConversationFromButton(conversation) {
+  if (conversationGesture?.moved) {
+    conversationGesture = null
+    return
+  }
+  conversationGesture = null
+  void openConversation(conversation)
 }
 
 function sendCallSignal(payload) {
@@ -2050,7 +2076,13 @@ function clearSearchHistory() {
             class="conversation-row"
             :class="{ selected: activeConversation?.id === conversation.id }"
           >
-            <button class="conversation" @click="openConversation(conversation)">
+            <button
+              class="conversation"
+              @pointerdown="startConversationGesture"
+              @pointermove="moveConversationGesture"
+              @pointercancel="conversationGesture = null"
+              @click="openConversationFromButton(conversation)"
+            >
               <span class="avatar">
                 {{ avatarInitials(conversationAvatar(conversation)) }}
                 <img

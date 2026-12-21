@@ -136,7 +136,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .brand-copy small { color: #87949e; font-size: 9px; font-weight: 700; letter-spacing: 0.1em; }
 .logout-button { flex: 0 0 auto; border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; background: transparent; color: #6f7d88; font-size: 11px; font-weight: 650; }
 .logout-button:hover { border-color: #e4e9ec; background: #f7f9fa; color: #344956; }
-.profile { display: flex; align-items: center; gap: 11px; margin: 16px 14px 22px; border: 1px solid #edf0f2; border-radius: 16px; padding: 12px; background:
+.profile { position: relative; z-index: 3; top: auto; display: flex; align-items: center; gap: 11px; margin: 16px 14px 22px; border: 1px solid #edf0f2; border-radius: 16px; padding: 12px; background:
     linear-gradient(135deg, rgba(237, 243, 246, 0.78), rgba(255, 255, 255, 0.92));
   box-shadow: 0 8px 22px rgba(28, 42, 54, 0.035);
   transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
@@ -175,7 +175,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .person { display: flex; align-items: center; gap: 10px; padding: 9px 10px; color: #4d5e6a; font-size: 12px; font-weight: 600; }
 .person:hover, .conversation:hover { background: #f3f6f7; }
 .conversation:hover { transform: translateX(2px); }
-.conversation { display: flex; align-items: center; gap: 11px; padding: 12px 10px; }
+.conversation { display: flex; align-items: center; gap: 11px; padding: 12px 10px; touch-action: pan-y; }
 .conversation.selected { background: transparent; }
 .conversation-preview { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .conversation-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
@@ -529,7 +529,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   }
   .sidebar-header { min-height: 72px; justify-content: space-between; padding: 0 16px; }
   .sidebar-header > div strong, .profile strong, .section-heading, .person span:last-child, .conversation-copy { display: revert; }
-  .profile { margin: 16px 16px 20px; }
+  .profile { top: auto; margin: 16px 16px 20px; }
   .notification-button { width: 36px; height: 36px; flex-basis: 36px; padding: 9px; }
   .sidebar-header { background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(16px); }
   .profile { border-radius: 16px; box-shadow: 0 6px 18px rgba(28, 42, 54, 0.035); }
