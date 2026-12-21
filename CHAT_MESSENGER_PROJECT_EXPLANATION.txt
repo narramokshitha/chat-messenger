@@ -299,7 +299,37 @@ Otherwise:
 - Display Offline or Last seen X minutes/hours/days ago.
 
 
-14. VOICE MESSAGE FLOW
+14. TEXT END-TO-END ENCRYPTION FLOW
+
+Text and reply messages use browser-managed end-to-end encryption.
+
+Key setup:
+1. Browser generates a P-256 ECDH key pair.
+2. Private key is stored in browser IndexedDB.
+3. Public key is exported and stored by Django.
+4. Public key is included in conversation member data.
+
+Sending text:
+1. Sender imports recipient public key.
+2. Browser derives a 256-bit AES-GCM shared key.
+3. Browser encrypts plaintext with a random 12-byte IV.
+4. Ciphertext and IV are sent to Django.
+5. Django stores only ciphertext for text messages.
+6. Push notifications contain “Encrypted message” instead of plaintext.
+
+Receiving text:
+1. Browser receives ciphertext and IV.
+2. Browser imports sender public key.
+3. Browser derives the same AES-GCM shared key.
+4. Browser decrypts the message locally.
+
+Existing plaintext messages remain readable.
+Voice messages are not encrypted end-to-end in this implementation.
+Private keys are device-specific: another device/browser needs key recovery
+or key synchronization before it can decrypt older encrypted text.
+
+
+15. VOICE MESSAGE FLOW
 
 Recording:
 1. Browser requests microphone access.
