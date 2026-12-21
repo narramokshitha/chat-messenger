@@ -67,6 +67,20 @@ class EncryptionKeyApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(UserEncryptionKey.objects.filter(user=self.user).exists())
 
+    def test_recipient_public_key_requires_shared_conversation(self):
+        recipient = User.objects.create_user(username="bob", password="password")
+        public_key = {"kty": "EC", "crv": "P-256", "x": "abc", "y": "def"}
+        UserEncryptionKey.objects.create(user=recipient, public_key_jwk=public_key)
+
+        response = self.client.get(f"/api/users/{recipient.id}/encryption-key/")
+        self.assertEqual(response.status_code, 404)
+
+        conversation = Conversation.objects.create()
+        conversation.members.add(self.user, recipient)
+        response = self.client.get(f"/api/users/{recipient.id}/encryption-key/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["public_key"], public_key)
+
 
 class PushSubscriptionApiTests(TestCase):
     def setUp(self):

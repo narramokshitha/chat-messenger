@@ -240,7 +240,25 @@ async function deriveMessageKey(localPrivateKey, remotePublicKey) {
 async function encryptMessageText(text) {
   const pair = await ensureEncryptionKeyPair()
   const recipient = activeConversation.value?.members?.find(member => member.id !== user.value?.id)
-  const remotePublicKey = await importPublicEncryptionKey(recipient?.encryption_public_key)
+  if (!recipient) throw new Error('A conversation recipient is required.')
+
+  let remotePublicKeyData = recipient.encryption_public_key
+  if (!remotePublicKeyData) {
+    for (let attempt = 0; attempt < 5 && !remotePublicKeyData; attempt += 1) {
+      try {
+        const keyResponse = await api(`/api/users/${recipient.id}/encryption-key/`)
+        remotePublicKeyData = keyResponse.public_key
+      } catch {
+        remotePublicKeyData = null
+      }
+      if (!remotePublicKeyData) {
+        await new Promise(resolve => window.setTimeout(resolve, 300))
+      }
+    }
+  }
+  if (!remotePublicKeyData) throw new Error('The recipient has not enabled message encryption.')
+
+  const remotePublicKey = await importPublicEncryptionKey(remotePublicKeyData)
   if (!remotePublicKey) throw new Error('The recipient has not enabled message encryption.')
 
   const aesKey = await deriveMessageKey(pair.privateKey, remotePublicKey)

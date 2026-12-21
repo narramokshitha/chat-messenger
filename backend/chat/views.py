@@ -240,6 +240,22 @@ def encryption_key(request):
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def recipient_encryption_key(request, user_pk):
+    recipient = get_object_or_404(User, pk=user_pk)
+    shares_conversation = Conversation.objects.filter(
+        members=request.user,
+    ).filter(
+        members=recipient,
+    ).exists()
+    if not shares_conversation:
+        return Response({"detail": "The recipient is not in an accessible conversation."}, status=404)
+
+    key = UserEncryptionKey.objects.filter(user=recipient).first()
+    return Response({"public_key": key.public_key_jwk if key else None})
+
+
+@api_view(["GET"])
 @permission_classes([AllowAny])
 def push_config(request):
     configured = bool(settings.VAPID_PUBLIC_KEY and settings.VAPID_PRIVATE_KEY)
