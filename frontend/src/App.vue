@@ -2042,7 +2042,6 @@ function clearSearchHistory() {
 
         <div class="section-heading conversations-heading">
           <span>Recent chats</span>
-          <span class="section-count">{{ conversations.length }}</span>
         </div>
         <div class="recent-chats">
           <div
