@@ -1898,7 +1898,7 @@ function clearSearchHistory() {
         <header class="sidebar-header">
           <div class="brand-lockup">
             <span class="brand-mark small">C</span>
-            <span class="brand-copy"><strong>Chat Messenger</strong><small>MESSAGES, SIMPLIFIED</small></span>
+            <span class="brand-copy"><strong>Chatspace</strong><small>YOUR PRIVATE CORNER</small></span>
           </div>
           <button class="logout-button" type="button" @click="logout">Log out</button>
         </header>
@@ -1936,7 +1936,7 @@ function clearSearchHistory() {
               @change="selectAvatar"
             />
           </div>
-          <span class="profile-copy"><small>Signed in as</small><strong>{{ displayName(user) }}</strong></span>
+          <span class="profile-copy"><small>Your account</small><strong>{{ displayName(user) }}</strong></span>
           <button
             type="button"
             class="notification-button"
@@ -1967,7 +1967,7 @@ function clearSearchHistory() {
         <p v-if="pushNotificationsError" class="notification-error" role="alert">{{ pushNotificationsError }}</p>
         <p v-if="avatarError" class="profile-avatar-error" role="alert">{{ avatarError }}</p>
 
-        <div class="section-heading"><span>Find a person</span></div>
+        <div class="section-heading"><span>Discover</span><small>People</small></div>
         <form class="people-search" @submit.prevent="searchUser">
           <input
             v-model="searchQuery"
@@ -2019,7 +2019,7 @@ function clearSearchHistory() {
           </div>
         </div>
 
-        <div class="section-heading"><span>Search messages</span></div>
+        <div class="section-heading"><span>Search</span><small>Messages</small></div>
         <form class="people-search message-search-form" @submit.prevent="searchMessages">
           <input v-model="messageSearchQuery" placeholder="Search all conversations" autocomplete="off" @input="resetMessageSearch" />
           <button type="submit" aria-label="Search messages">Search</button>
@@ -2041,7 +2041,7 @@ function clearSearchHistory() {
         <p v-else-if="messageSearchSubmitted && !messageSearchError" class="message-search-empty">No matching messages.</p>
 
         <div class="section-heading conversations-heading">
-          <span>Recent chats</span>
+          <span>Recent chats</span><small>Conversations</small>
         </div>
         <div class="recent-chats">
           <div
@@ -2151,8 +2151,8 @@ function clearSearchHistory() {
           <p v-if="chatError" class="chat-error" role="alert">{{ chatError }}</p>
           <div v-if="!activeConversation" class="empty-state">
             <div class="brand-mark">C</div>
-            <h2>Welcome to Chat Messenger</h2>
-            <p>Search for someone by username to start a conversation.</p>
+            <h2>Welcome to Chatspace</h2>
+            <p>Find someone by username and start a conversation.</p>
           </div>
 
           <div
