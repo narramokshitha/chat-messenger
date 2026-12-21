@@ -34,7 +34,6 @@ from .models import (
     MessageReaction,
     PushSubscription,
     UserAvatar,
-    UserEncryptionKey,
     UserPresence,
 )
 from .push_notifications import send_call_notifications, send_message_notifications
@@ -215,44 +214,6 @@ def presence_heartbeat(request):
         defaults={"last_seen": timezone.now()},
     )
     return Response(status=204)
-
-
-@api_view(["GET", "PUT"])
-@permission_classes([IsAuthenticated])
-def encryption_key(request):
-    if request.method == "GET":
-        key = UserEncryptionKey.objects.filter(user=request.user).first()
-        return Response({
-            "public_key": key.public_key_jwk if key else None,
-        })
-
-    public_key = request.data.get("public_key")
-    if not isinstance(public_key, dict):
-        return Response({"detail": "A valid public encryption key is required."}, status=400)
-    if public_key.get("kty") != "EC" or public_key.get("crv") != "P-256" or "x" not in public_key or "y" not in public_key:
-        return Response({"detail": "The public key must be a P-256 ECDH public key."}, status=400)
-
-    key, _ = UserEncryptionKey.objects.update_or_create(
-        user=request.user,
-        defaults={"public_key_jwk": public_key},
-    )
-    return Response({"public_key": key.public_key_jwk}, status=200)
-
-
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def recipient_encryption_key(request, user_pk):
-    recipient = get_object_or_404(User, pk=user_pk)
-    shares_conversation = Conversation.objects.filter(
-        members=request.user,
-    ).filter(
-        members=recipient,
-    ).exists()
-    if not shares_conversation:
-        return Response({"detail": "The recipient is not in an accessible conversation."}, status=404)
-
-    key = UserEncryptionKey.objects.filter(user=recipient).first()
-    return Response({"public_key": key.public_key_jwk if key else None})
 
 
 @api_view(["GET"])
@@ -570,11 +531,7 @@ class MessageViewSet(viewsets.ModelViewSet):
         if reply_to is not None and reply_to.conversation_id != conversation.id:
             raise ValidationError({"reply_to_id": "Replies must reference a message in this conversation."})
         message = serializer.save(sender=self.request.user, conversation=conversation)
-        send_message_notifications(
-            conversation.id,
-            self.request.user.id,
-            "Encrypted message" if message.encrypted else message.content,
-        )
+        send_message_notifications(conversation.id, self.request.user.id, message.content)
 
     def perform_update(self, serializer):
         if serializer.instance.sender_id != self.request.user.id:

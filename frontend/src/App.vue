@@ -53,7 +53,6 @@ const pushNotificationsEnabled = ref(false)
 const pushNotificationsConfigured = ref(false)
 const pushNotificationsBusy = ref(false)
 const pushNotificationsError = ref('')
-const decryptedMessageContents = ref({})
 const authMode = ref('login')
 const username = ref('')
 const password = ref('')
@@ -149,184 +148,6 @@ function getCookie(name) {
   return part.length === 2 ? part.pop().split(';').shift() : ''
 }
 
-function openEncryptionDatabase() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('chathub-e2ee', 1)
-    request.onupgradeneeded = () => {
-      const database = request.result
-      if (!database.objectStoreNames.contains('keys')) database.createObjectStore('keys')
-    }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-}
-
-async function loadLocalEncryptionPair() {
-  const database = await openEncryptionDatabase()
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction('keys', 'readonly')
-    const request = transaction.objectStore('keys').get('identity')
-    request.onsuccess = () => resolve(request.result || null)
-    request.onerror = () => reject(request.error)
-  })
-}
-
-async function saveLocalEncryptionPair(pair) {
-  const database = await openEncryptionDatabase()
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction('keys', 'readwrite')
-    transaction.objectStore('keys').put(pair, 'identity')
-    transaction.oncomplete = () => resolve()
-    transaction.onerror = () => reject(transaction.error)
-  })
-}
-
-function toBase64Url(bytes) {
-  let binary = ''
-  bytes.forEach(byte => { binary += String.fromCharCode(byte) })
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
-}
-
-function fromBase64Url(value) {
-  const padded = `${value}${'='.repeat((4 - (value.length % 4)) % 4)}`
-  const binary = atob(padded.replace(/-/g, '+').replace(/_/g, '/'))
-  return Uint8Array.from(binary, character => character.charCodeAt(0))
-}
-
-async function ensureEncryptionKeyPair() {
-  if (!window.crypto?.subtle || !window.crypto?.getRandomValues || typeof indexedDB === 'undefined') {
-    throw new Error('End-to-end encryption is not supported by this browser.')
-  }
-
-  let pair = await loadLocalEncryptionPair()
-  if (!pair?.privateKey || !pair?.publicKey) {
-    pair = await window.crypto.subtle.generateKey(
-      { name: 'ECDH', namedCurve: 'P-256' },
-      false,
-      ['deriveKey', 'deriveBits'],
-    )
-    await saveLocalEncryptionPair(pair)
-  }
-
-  const publicKey = await window.crypto.subtle.exportKey('jwk', pair.publicKey)
-  await api('/api/auth/encryption-key/', {
-    method: 'PUT',
-    body: JSON.stringify({ public_key: publicKey }),
-  })
-  return pair
-}
-
-async function importPublicEncryptionKey(publicKey) {
-  if (!publicKey) return null
-  return window.crypto.subtle.importKey(
-    'jwk',
-    publicKey,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    [],
-  )
-}
-
-async function deriveMessageKey(localPrivateKey, remotePublicKey) {
-  return window.crypto.subtle.deriveKey(
-    { name: 'ECDH', public: remotePublicKey },
-    localPrivateKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  )
-}
-
-async function encryptMessageText(text) {
-  const pair = await ensureEncryptionKeyPair()
-  const recipient = activeConversation.value?.members?.find(member => member.id !== user.value?.id)
-  if (!recipient) throw new Error('A conversation recipient is required.')
-
-  let remotePublicKeyData = recipient.encryption_public_key
-  if (!remotePublicKeyData) {
-    for (let attempt = 0; attempt < 5 && !remotePublicKeyData; attempt += 1) {
-      try {
-        const keyResponse = await apiWithTransientRetry(`/api/users/${recipient.id}/encryption-key/`)
-        remotePublicKeyData = keyResponse.public_key
-      } catch {
-        remotePublicKeyData = null
-      }
-      if (!remotePublicKeyData) {
-        await new Promise(resolve => window.setTimeout(resolve, 300))
-      }
-    }
-  }
-  if (!remotePublicKeyData) {
-    return { content: text, encrypted: false, encryption_iv: '' }
-  }
-
-  const remotePublicKey = await importPublicEncryptionKey(remotePublicKeyData)
-  if (!remotePublicKey) {
-    return { content: text, encrypted: false, encryption_iv: '' }
-  }
-
-  const aesKey = await deriveMessageKey(pair.privateKey, remotePublicKey)
-  const iv = window.crypto.getRandomValues(new Uint8Array(12))
-  const ciphertext = await window.crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
-    aesKey,
-    new TextEncoder().encode(text),
-  )
-  return {
-    content: toBase64Url(new Uint8Array(ciphertext)),
-    encryption_iv: toBase64Url(iv),
-  }
-}
-
-async function decryptMessageText(message) {
-  if (!message?.encrypted) return message?.content || ''
-  if (decryptedMessageContents.value[message.id]) return decryptedMessageContents.value[message.id]
-  try {
-    const pair = await ensureEncryptionKeyPair()
-    let remotePublicKeyData = null
-    if (message.sender?.id === user.value?.id) {
-      const recipient = activeConversation.value?.members?.find(member => member.id !== user.value?.id)
-      remotePublicKeyData = recipient?.encryption_public_key
-    } else {
-      remotePublicKeyData = message.sender?.encryption_public_key
-    }
-    const remotePublicKey = await importPublicEncryptionKey(remotePublicKeyData)
-    if (!remotePublicKey) return '[Encrypted message]'
-
-    const aesKey = await deriveMessageKey(pair.privateKey, remotePublicKey)
-    const plaintext = await window.crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromBase64Url(message.encryption_iv) },
-      aesKey,
-      fromBase64Url(message.content),
-    )
-    const text = new TextDecoder().decode(plaintext)
-    decryptedMessageContents.value = {
-      ...decryptedMessageContents.value,
-      [message.id]: text,
-    }
-    return text
-  } catch {
-    return '[Encrypted message]'
-  }
-}
-
-async function decryptMessageList(list) {
-  await Promise.all(list.map(message => {
-    if (message.reply_to) void decryptMessageText(message.reply_to)
-    return message.encrypted ? decryptMessageText(message) : Promise.resolve()
-  }))
-}
-
-function displayMessageContent(message) {
-  if (!message?.encrypted) return message?.content || ''
-  return decryptedMessageContents.value[message.id] || '[Decrypting…]'
-}
-
-function displayReplyContent(reply) {
-  if (!reply) return ''
-  if (!reply.encrypted) return reply.content || ''
-  return decryptedMessageContents.value[reply.id] || '[Decrypting…]'
-}
 async function api(path, options = {}) {
   const headers = {
     ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -476,10 +297,6 @@ async function bootstrap() {
   try {
     await refreshCsrfToken()
     user.value = await api('/api/auth/me/')
-    void ensureEncryptionKeyPair().catch(error => {
-      pushNotificationsError.value = ''
-      chatError.value = `Encryption setup: ${error.message}`
-    })
   } catch {
     user.value = null
     return
@@ -509,9 +326,6 @@ async function submitAuth() {
     await refreshCsrfToken()
     username.value = ''
     password.value = ''
-    void ensureEncryptionKeyPair().catch(error => {
-      chatError.value = `Encryption setup: ${error.message}`
-    })
     await loadWorkspace()
     await openNotificationConversation()
     void loadPushNotificationConfig()
@@ -567,7 +381,6 @@ async function logout() {
 
 async function loadWorkspace() {
   conversations.value = sortConversationsByRecentActivity(await api('/api/conversations/'))
-  await Promise.all(conversations.value.map(conversation => decryptMessageList(conversation.messages)))
   connectCallSockets()
   const active = conversations.value.find(conversation => conversation.id === activeConversation.value?.id)
   if (active) {
@@ -1253,7 +1066,6 @@ async function refreshConversationPresence(conversationId) {
 
 async function loadMessages(id) {
   messages.value = await api(`/api/conversations/${id}/messages/`)
-  await decryptMessageList(messages.value)
   await markConversationRead(id)
   await scrollToBottom()
 }
@@ -1359,7 +1171,6 @@ function connectSocket(conversationId) {
     recordConversationActivity(message)
     if (messages.value.some(existing => existing.id === message.id)) return
     messages.value.push(message)
-    if (message.encrypted) void decryptMessageText(message)
     await scrollToBottom()
     await markConversationRead(message.conversation)
   }
@@ -1638,28 +1449,15 @@ async function sendMessage() {
   const replyId = replyingTo.value?.id
   sendingMessage.value = true
   try {
-    const encryptedPayload = await encryptMessageText(content)
     if (isEditing) {
       const response = await api(
         `/api/conversations/${conversationId}/messages/${editingMessageId.value}/`,
-        { method: 'PATCH', body: JSON.stringify({
-          content: encryptedPayload.content,
-          encrypted: encryptedPayload.encrypted !== false,
-          encryption_iv: encryptedPayload.encryption_iv,
-        }) },
+        { method: 'PATCH', body: JSON.stringify({ content }) },
       )
       replaceMessage(response)
-      decryptedMessageContents.value = {
-        ...decryptedMessageContents.value,
-        [response.id]: content,
-      }
       editingMessageId.value = null
     } else {
-      const payload = {
-        content: encryptedPayload.content,
-        encrypted: encryptedPayload.encrypted !== false,
-        encryption_iv: encryptedPayload.encryption_iv,
-      }
+      const payload = { content }
       if (replyingTo.value) payload.reply_to_id = replyingTo.value.id
       if (socket.value?.readyState === WebSocket.OPEN) {
         socket.value.send(JSON.stringify(payload))
@@ -1740,7 +1538,7 @@ function endMessageSwipe(event) {
 function editMessage(message) {
   editingMessageId.value = message.id
   replyingTo.value = null
-  messageText.value = displayMessageContent(message)
+  messageText.value = message.content
   messageMenuId.value = null
   nextTick(() => {
     composerInput.value?.focus()
@@ -1750,7 +1548,7 @@ function editMessage(message) {
 
 async function copyMessage(message) {
   try {
-    await navigator.clipboard.writeText(displayMessageContent(message))
+    await navigator.clipboard.writeText(message.content)
     messageMenuId.value = null
     chatError.value = ''
   } catch (error) {
@@ -2280,9 +2078,7 @@ function clearSearchHistory() {
               <span class="conversation-copy">
                 <strong>{{ conversationName(conversation) }}</strong>
                 <span class="conversation-preview">
-                  <small>{{ conversation.messages.at(-1)?.encrypted
-                    ? (displayMessageContent(conversation.messages.at(-1)) === '[Decrypting…]' ? '🔒 Encrypted message' : displayMessageContent(conversation.messages.at(-1)))
-                    : (conversation.messages.at(-1)?.content || (conversation.messages.at(-1)?.audio_url ? '🎙️ Voice message' : 'Start a conversation')) }}</small>
+                  <small>{{ conversation.messages.at(-1)?.content || (conversation.messages.at(-1)?.audio_url ? '🎙️ Voice message' : 'Start a conversation') }}</small>
                   <span
                     v-if="conversation.unread_count"
                     class="unread-badge"
@@ -2404,9 +2200,7 @@ function clearSearchHistory() {
               >{{ displayName(message.sender) }}</small>
               <div v-if="message.reply_to" class="reply-preview">
                 <strong>{{ displayName(message.reply_to.sender) }}</strong>
-                <span>{{ message.reply_to.encrypted
-                  ? displayReplyContent(message.reply_to)
-                  : (message.reply_to.content || (message.reply_to.audio_url ? '🎙️ Voice message' : '')) }}</span>
+                <span>{{ message.reply_to.content || (message.reply_to.audio_url ? '🎙️ Voice message' : '') }}</span>
               </div>
               <VoiceMessagePlayer
                 v-if="message.audio_url"
@@ -2414,7 +2208,7 @@ function clearSearchHistory() {
                 :src="audioMessageUrl(message)"
                 :label="`voice message from ${displayName(message.sender)}`"
               />
-              <p v-if="displayMessageContent(message)">{{ displayMessageContent(message) }}</p>
+              <p v-if="message.content">{{ message.content }}</p>
               <div v-if="message.reactions?.length" class="message-reactions">
                 <button
                   v-for="reaction in message.reactions"
@@ -2457,7 +2251,7 @@ function clearSearchHistory() {
                     >···</button>
                     <div v-if="messageMenuId === message.id" class="message-actions-menu">
                       <button type="button" @click.stop="replyToMessage(message)">Reply</button>
-                      <button v-if="displayMessageContent(message)" type="button" @click.stop="copyMessage(message)">Copy text</button>
+                      <button v-if="message.content" type="button" @click.stop="copyMessage(message)">Copy text</button>
                       <template v-if="message.sender.id === user.id">
                         <button v-if="!message.audio_url" type="button" @click.stop="editMessage(message)">Edit message</button>
                         <button type="button" class="danger-action" @click.stop="deleteMessageTarget = message; messageMenuId = null">Delete…</button>
@@ -2506,9 +2300,7 @@ function clearSearchHistory() {
           <div v-if="replyingTo || editingMessageId" class="composer-context">
             <span>
               <strong>{{ editingMessageId ? 'Editing message' : `Replying to ${displayName(replyingTo.sender)}` }}</strong>
-              <small v-if="replyingTo">{{ replyingTo.encrypted
-                ? displayReplyContent(replyingTo)
-                : (replyingTo.content || (replyingTo.audio_url ? '🎙️ Voice message' : '')) }}</small>
+              <small v-if="replyingTo">{{ replyingTo.content || (replyingTo.audio_url ? '🎙️ Voice message' : '') }}</small>
             </span>
             <button type="button" aria-label="Cancel reply or edit" @click="cancelComposerAction">×</button>
           </div>

@@ -1,16 +1,15 @@
 from django.contrib.auth.models import User
 from rest_framework import serializers
 
-from .models import AudioAttachment, Conversation, ConversationReadState, Message, UserAvatar, UserEncryptionKey
+from .models import AudioAttachment, Conversation, ConversationReadState, Message, UserAvatar
 
 class UserSerializer(serializers.ModelSerializer):
     display_name = serializers.SerializerMethodField()
     avatar_updated_at = serializers.SerializerMethodField()
-    encryption_public_key = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "first_name", "last_name", "display_name", "avatar_updated_at", "encryption_public_key"]
+        fields = ["id", "username", "first_name", "last_name", "display_name", "avatar_updated_at"]
 
     def get_display_name(self, obj):
         return obj.username
@@ -21,14 +20,8 @@ class UserSerializer(serializers.ModelSerializer):
             cache[obj.pk] = UserAvatar.objects.filter(user_id=obj.pk).values_list("updated_at", flat=True).first()
         return cache[obj.pk]
 
-    def get_encryption_public_key(self, obj):
-        cache = self.context.setdefault("_encryption_public_key_cache", {})
-        if obj.pk not in cache:
-            cache[obj.pk] = UserEncryptionKey.objects.filter(user_id=obj.pk).values_list("public_key_jwk", flat=True).first()
-        return cache[obj.pk]
-
 class MessageSerializer(serializers.ModelSerializer):
-    content = serializers.CharField(allow_blank=True)
+    content = serializers.CharField(allow_blank=False)
     sender = UserSerializer(read_only=True)
     is_read = serializers.SerializerMethodField()
     reactions = serializers.SerializerMethodField()
@@ -50,8 +43,6 @@ class MessageSerializer(serializers.ModelSerializer):
             "conversation",
             "sender",
             "content",
-            "encrypted",
-            "encryption_iv",
             "created_at",
             "edited_at",
             "is_read",
@@ -97,8 +88,6 @@ class MessageSerializer(serializers.ModelSerializer):
             "id": obj.reply_to_id,
             "sender": UserSerializer(obj.reply_to.sender, context=self.context).data,
             "content": obj.reply_to.content,
-            "encrypted": obj.reply_to.encrypted,
-            "encryption_iv": obj.reply_to.encryption_iv,
             "audio_url": (
                 f"/api/conversations/{obj.reply_to.conversation_id}/messages/{obj.reply_to_id}/audio/"
                 if reply_audio else None

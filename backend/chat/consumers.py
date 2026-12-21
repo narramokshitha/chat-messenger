@@ -99,12 +99,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         content = data.get("content", "").strip()
         if content:
-            message = await self.create_message(
-                content,
-                data.get("reply_to_id"),
-                data.get("encrypted", False),
-                data.get("encryption_iv", ""),
-            )
+            message = await self.create_message(content, data.get("reply_to_id"))
             if message.get("type") == "error":
                 await self.send(text_data=json.dumps(message))
                 return
@@ -112,7 +107,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await database_sync_to_async(send_message_notifications)(
                 message["conversation"],
                 self.scope["user"].id,
-                "Encrypted message" if message.get("encrypted", False) else message["content"],
+                message["content"],
             )
 
     async def chat_typing(self, event):
@@ -183,7 +178,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         return Conversation.objects.filter(id=self.conversation_id, members=self.scope["user"]).exists()
 
     @database_sync_to_async
-    def create_message(self, content, reply_to_id=None, encrypted=False, encryption_iv=""):
+    def create_message(self, content, reply_to_id=None):
         conversation = Conversation.objects.get(id=self.conversation_id)
         reply_to = None
         if reply_to_id is not None:
@@ -199,8 +194,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             conversation=conversation,
             sender=self.scope["user"],
             content=content,
-            encrypted=encrypted,
-            encryption_iv=encryption_iv if encrypted else "",
             reply_to=reply_to,
         )
         sender = message.sender
@@ -220,8 +213,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "avatar_updated_at": avatar_updated_at(sender),
             },
             "content": message.content,
-            "encrypted": message.encrypted,
-            "encryption_iv": message.encryption_iv,
             "created_at": message.created_at.isoformat(),
             "edited_at": None,
             "reply_to": {
@@ -235,8 +226,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     "avatar_updated_at": avatar_updated_at(reply_to.sender),
                 },
                 "content": reply_to.content,
-                "encrypted": reply_to.encrypted,
-                "encryption_iv": reply_to.encryption_iv,
                 "audio_url": (
                     f"/api/conversations/{conversation.id}/messages/{reply_to.id}/audio/"
                     if reply_audio else None

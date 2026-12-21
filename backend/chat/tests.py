@@ -15,7 +15,7 @@ from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
 
 from .consumers import ChatConsumer
-from .models import AudioAttachment, CallSession, Conversation, Message, MessageReaction, PushSubscription, UserAvatar, UserEncryptionKey, UserPresence
+from .models import AudioAttachment, CallSession, Conversation, Message, MessageReaction, PushSubscription, UserAvatar, UserPresence
 from .push_notifications import send_message_notifications
 
 
@@ -32,54 +32,6 @@ class SessionCookieTests(TestCase):
         session_cookie = response.cookies[settings.SESSION_COOKIE_NAME]
         self.assertEqual(int(session_cookie["max-age"]), settings.SESSION_COOKIE_AGE)
         self.assertTrue(session_cookie["httponly"])
-
-
-class EncryptionKeyApiTests(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_user(username="alice", password="password")
-        self.client.force_login(self.user)
-
-    def test_user_can_register_p256_public_key(self):
-        public_key = {
-            "kty": "EC",
-            "crv": "P-256",
-            "x": "abc",
-            "y": "def",
-        }
-        response = self.client.put(
-            "/api/auth/encryption-key/",
-            data=json.dumps({"public_key": public_key}),
-            content_type="application/json",
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["public_key"], public_key)
-        self.assertEqual(
-            UserEncryptionKey.objects.get(user=self.user).public_key_jwk,
-            public_key,
-        )
-
-    def test_invalid_encryption_key_is_rejected(self):
-        response = self.client.put(
-            "/api/auth/encryption-key/",
-            data=json.dumps({"public_key": {"kty": "RSA", "n": "abc"}}),
-            content_type="application/json",
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(UserEncryptionKey.objects.filter(user=self.user).exists())
-
-    def test_recipient_public_key_requires_shared_conversation(self):
-        recipient = User.objects.create_user(username="bob", password="password")
-        public_key = {"kty": "EC", "crv": "P-256", "x": "abc", "y": "def"}
-        UserEncryptionKey.objects.create(user=recipient, public_key_jwk=public_key)
-
-        response = self.client.get(f"/api/users/{recipient.id}/encryption-key/")
-        self.assertEqual(response.status_code, 404)
-
-        conversation = Conversation.objects.create()
-        conversation.members.add(self.user, recipient)
-        response = self.client.get(f"/api/users/{recipient.id}/encryption-key/")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["public_key"], public_key)
 
 
 class PushSubscriptionApiTests(TestCase):
@@ -425,39 +377,6 @@ class MessageApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["content"], "Hello")
         self.assertEqual(response.json()[0]["sender"]["id"], sender.id)
-
-    @patch("chat.views.send_message_notifications")
-    def test_encrypted_message_is_stored_with_ciphertext_metadata(self, mock_notify):
-        sender = User.objects.create_user(username="alice", password="password")
-        recipient = User.objects.create_user(username="bob", password="password")
-        conversation = Conversation.objects.create()
-        conversation.members.add(sender, recipient)
-
-        sender_client = Client()
-        sender_client.force_login(sender)
-        response = sender_client.post(
-            f"/api/conversations/{conversation.id}/messages/",
-            data=json.dumps({
-                "content": "ciphertext-base64",
-                "encrypted": True,
-                "encryption_iv": "iv-base64",
-            }),
-            content_type="application/json",
-        )
-
-        self.assertEqual(response.status_code, 201)
-        self.assertTrue(response.json()["encrypted"])
-        self.assertEqual(response.json()["encryption_iv"], "iv-base64")
-        mock_notify.assert_called_once_with(
-            conversation.id,
-            sender.id,
-            "Encrypted message",
-        )
-
-        message = Message.objects.get(id=response.json()["id"])
-        self.assertTrue(message.encrypted)
-        self.assertEqual(message.content, "ciphertext-base64")
-        self.assertEqual(message.encryption_iv, "iv-base64")
 
 
 class AudioMessageApiTests(TestCase):

@@ -18,8 +18,6 @@ class Message(models.Model):
     conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name="messages")
     sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name="messages")
     content = models.TextField(blank=True)
-    encrypted = models.BooleanField(default=False)
-    encryption_iv = models.CharField(max_length=32, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(null=True, blank=True)
     reply_to = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="replies")
@@ -74,13 +72,6 @@ class PushSubscription(models.Model):
     endpoint = models.URLField(max_length=2048, unique=True)
     p256dh = models.CharField(max_length=255)
     auth = models.CharField(max_length=255)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-
-class UserEncryptionKey(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="encryption_key")
-    public_key_jwk = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
