@@ -256,10 +256,14 @@ async function encryptMessageText(text) {
       }
     }
   }
-  if (!remotePublicKeyData) throw new Error('The recipient has not enabled message encryption.')
+  if (!remotePublicKeyData) {
+    return { content: text, encrypted: false, encryption_iv: '' }
+  }
 
   const remotePublicKey = await importPublicEncryptionKey(remotePublicKeyData)
-  if (!remotePublicKey) throw new Error('The recipient has not enabled message encryption.')
+  if (!remotePublicKey) {
+    return { content: text, encrypted: false, encryption_iv: '' }
+  }
 
   const aesKey = await deriveMessageKey(pair.privateKey, remotePublicKey)
   const iv = window.crypto.getRandomValues(new Uint8Array(12))
@@ -1638,7 +1642,11 @@ async function sendMessage() {
     if (isEditing) {
       const response = await api(
         `/api/conversations/${conversationId}/messages/${editingMessageId.value}/`,
-        { method: 'PATCH', body: JSON.stringify({ content: encryptedPayload.content, encrypted: true, encryption_iv: encryptedPayload.encryption_iv }) },
+        { method: 'PATCH', body: JSON.stringify({
+          content: encryptedPayload.content,
+          encrypted: encryptedPayload.encrypted !== false,
+          encryption_iv: encryptedPayload.encryption_iv,
+        }) },
       )
       replaceMessage(response)
       decryptedMessageContents.value = {
@@ -1649,7 +1657,7 @@ async function sendMessage() {
     } else {
       const payload = {
         content: encryptedPayload.content,
-        encrypted: true,
+        encrypted: encryptedPayload.encrypted !== false,
         encryption_iv: encryptedPayload.encryption_iv,
       }
       if (replyingTo.value) payload.reply_to_id = replyingTo.value.id
