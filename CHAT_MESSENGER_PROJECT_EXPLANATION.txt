@@ -1,0 +1,604 @@
+CHAT MESSENGER - PROJECT EXPLANATION
+====================================
+
+1. PROJECT OVERVIEW
+
+Chat Messenger is a real-time full-stack chat application.
+
+Users can:
+- Register and log in
+- Search users by username
+- Start direct conversations
+- Send text and emoji messages
+- Reply to messages
+- Edit, hide, and delete messages
+- React to messages
+- Record and play voice messages
+- Upload and remove profile pictures
+- Update username and password
+- View online/last-seen status
+- Receive push notifications
+- Start voice and video calls
+- Use the application on mobile and desktop
+
+
+2. TECHNOLOGY STACK
+
+Frontend:
+- Vue 3
+- Vite
+- JavaScript
+- CSS
+- WebSockets
+- WebRTC
+- Browser Push API
+- Service worker
+
+Backend:
+- Django 5
+- Django REST Framework
+- Django Channels
+- Daphne ASGI server
+- SQLite locally or PostgreSQL when configured
+- pywebpush
+- VAPID Web Push
+
+Deployment:
+- Frontend: Vercel
+- Backend: Railway
+- Session cookies for authentication
+
+Important files:
+- frontend/src/App.vue: Main frontend application and state
+- frontend/src/style.css: Responsive UI and styles
+- frontend/public/service-worker.js: Push notification handling
+- frontend/public/manifest.webmanifest: PWA manifest
+- backend/config/settings.py: Django configuration
+- backend/config/asgi.py: ASGI and WebSocket routing
+- backend/config/urls.py: Backend REST routes
+- backend/chat/models.py: Database models
+- backend/chat/views.py: REST API endpoints
+- backend/chat/serializers.py: API data conversion
+- backend/chat/consumers.py: WebSocket and call signaling
+- backend/chat/push_notifications.py: Web Push delivery
+
+
+3. OVERALL ARCHITECTURE
+
+The frontend is a Vue single-page application.
+The backend is a Django REST and Channels application.
+
+HTTP flow:
+
+Vue frontend
+   |
+   | REST API
+   v
+Django REST Framework
+   |
+   | ORM
+   v
+Database
+
+Real-time flow:
+
+Vue frontend
+   |
+   | WebSocket
+   v
+Daphne ASGI server
+   |
+   v
+Django Channels
+   |
+   v
+Conversation channel group
+   |
+   v
+Other connected users
+
+Push flow:
+
+Django backend
+   |
+   | Web Push / VAPID
+   v
+Push service
+   |
+   v
+Browser service worker
+   |
+   v
+System notification
+
+
+4. AUTHENTICATION FLOW
+
+The application uses Django session authentication.
+
+Registration:
+1. User enters username and password.
+2. Frontend sends POST /api/auth/register/.
+3. Django validates and creates the user.
+4. Django logs the user in.
+5. Django creates a session cookie.
+6. Frontend loads conversations.
+
+Login:
+1. Frontend sends POST /api/auth/login/.
+2. Django calls authenticate().
+3. If credentials are valid, Django creates a session.
+4. Session and CSRF cookies are returned.
+5. Frontend obtains /api/auth/me/.
+6. Frontend loads the workspace and starts WebSocket connections.
+
+Logout:
+1. Frontend sends POST /api/auth/logout/.
+2. Django destroys the session.
+3. Frontend closes active WebSockets.
+4. Frontend clears user and conversation state.
+
+Security points:
+- Passwords are hashed by Django.
+- Session cookies are HTTP-only.
+- CSRF protection applies to non-GET requests.
+- WebSockets verify the Django authenticated session.
+- Conversation APIs verify conversation membership.
+
+
+5. CSRF FLOW
+
+1. Frontend requests GET /api/auth/csrf/.
+2. Django creates a CSRF cookie and token.
+3. Frontend stores the token.
+4. Frontend sends X-CSRFToken on POST, PATCH and DELETE requests.
+5. Django validates the CSRF token.
+6. The request is processed.
+
+Frontend REST requests use credentials: "include" so session cookies
+are sent with requests.
+
+
+6. CONVERSATION FLOW
+
+A direct conversation has two members.
+
+Starting a conversation:
+1. User searches for a username.
+2. Frontend sends POST /api/conversations/direct/.
+3. Django checks for an existing two-member conversation.
+4. Django creates a conversation if it does not exist.
+5. Frontend calls GET /api/conversations/{id}/messages/.
+6. Frontend connects the WebSocket.
+
+Recent chats are sorted by latest message activity.
+
+The sidebar preview shows:
+- Other user's username
+- Latest text or voice message
+- Unread count
+- Selected conversation
+
+
+7. TEXT MESSAGE FLOW
+
+WebSocket path:
+1. User types and submits a message.
+2. Vue sends a WebSocket event.
+3. ChatConsumer receives it.
+4. Django creates a Message record.
+5. ChatConsumer broadcasts chat.message.
+6. Recipient appends the message.
+7. Frontend scrolls to the latest message.
+
+REST fallback path:
+1. Frontend sends POST /api/conversations/{id}/messages/.
+2. Django creates the message.
+3. Frontend reloads message history.
+
+Duplicate protection:
+- A sending guard prevents repeated submissions.
+- Incoming messages are checked by message ID.
+- HTTP and WebSocket paths avoid duplicate display.
+
+
+8. REPLY FLOW
+
+Reply flow:
+1. User swipes right or clicks Reply.
+2. replyingTo stores the target message.
+3. Composer displays the reply preview.
+4. Frontend sends reply_to_id with the new message.
+5. Django validates that the target belongs to the conversation.
+6. Reply preview is serialized with the message.
+
+Right swipe uses Pointer Events.
+Horizontal movement starts the swipe.
+The reply action activates after the configured distance threshold.
+Vertical movement remains normal page scrolling.
+
+
+9. EDIT AND DELETE FLOW
+
+Edit:
+1. User clicks Edit.
+2. editingMessageId is set.
+3. Message text is copied into the composer.
+4. Frontend sends PATCH.
+5. Django verifies message ownership.
+6. edited_at is updated.
+7. Update event is broadcast.
+
+Delete:
+- Hide for me adds the user to Message.hidden_by.
+- Delete for everyone removes the message and broadcasts message_delete.
+
+
+10. REACTION FLOW
+
+1. User selects a reaction.
+2. Frontend sends POST /api/conversations/{id}/messages/{messageId}/reactions/.
+3. Django adds or removes the reaction.
+4. The database enforces one reaction per user per message per emoji.
+5. A reaction event is broadcast.
+6. Frontend updates reaction counts.
+
+
+11. USER SEARCH FLOW
+
+1. User enters at least two username characters.
+2. Input is debounced for 250 ms.
+3. Frontend sends GET /api/users/search/?q=...
+4. Django uses case-insensitive username prefix matching.
+5. Up to ten users are returned.
+6. Vue displays matching users.
+
+There is one standard name: username.
+Display name is resolved from username.
+
+
+12. PROFILE FLOW
+
+Username update:
+1. User opens Edit.
+2. Frontend sends PATCH /api/auth/profile/.
+3. Django validates case-insensitive uniqueness.
+4. Django updates User.username.
+5. Frontend refreshes user and conversation names.
+
+Password update:
+1. User selects Change password.
+2. User enters current, new and confirmation passwords.
+3. Django verifies the current password.
+4. Django validates the new password.
+5. Django updates the password hash.
+6. update_session_auth_hash preserves the login session.
+
+Profile picture:
+1. User selects an image.
+2. Django validates and converts it to JPEG.
+3. Django resizes and stores binary image data.
+4. UserAvatar stores updated_at.
+5. Frontend requests an avatar URL with a version query.
+
+
+13. PRESENCE FLOW
+
+UserPresence stores last_seen.
+
+Every 30 seconds:
+1. Frontend sends POST /api/auth/presence/.
+2. Django updates last_seen.
+3. Frontend requests conversation presence.
+4. Django compares last_seen with the current time.
+
+Online rule:
+- User is online when last_seen is within 90 seconds.
+
+Otherwise:
+- Display Offline or Last seen X minutes/hours/days ago.
+
+
+14. VOICE MESSAGE FLOW
+
+Recording:
+1. Browser requests microphone access.
+2. MediaRecorder begins recording.
+3. Browser stores audio chunks.
+4. Maximum duration is two minutes.
+5. Stop creates an audio Blob.
+6. Frontend uploads it using multipart/form-data.
+
+Upload:
+POST /api/conversations/{conversationId}/audio/
+
+Django:
+1. Validates file size.
+2. Validates MIME type and file header.
+3. Validates duration.
+4. Creates a normal Message.
+5. Creates AudioAttachment.
+6. Broadcasts the message over Channels.
+
+Playback:
+1. Frontend sends a range-compatible GET request.
+2. Django verifies conversation membership.
+3. Django verifies message visibility.
+4. Django returns binary audio data.
+
+Audio is stored separately to keep message-history queries lightweight.
+
+
+15. PUSH NOTIFICATION FLOW
+
+Push setup:
+1. User taps notification bell.
+2. Chrome/browser asks for notification permission.
+3. Frontend loads VAPID public key.
+4. Frontend registers the service worker.
+5. PushSubscription is created.
+6. Frontend sends endpoint and keys to Django.
+7. Django stores PushSubscription.
+
+Message push:
+1. Django creates a message.
+2. Django finds recipient subscriptions.
+3. Django excludes sender subscriptions.
+4. Django calls pywebpush.
+5. Push service delivers to the browser.
+6. Service worker receives push event.
+7. Service worker calls showNotification().
+
+Notification click:
+1. Service worker closes the notification.
+2. App opens or receives focus.
+3. App navigates to the conversation.
+
+Push requirements:
+- HTTPS
+- VAPID public/private keys
+- VAPID claims email
+- Service worker
+- Browser PushManager support
+- Android notification permission
+- iOS install-to-Home-Screen requirement for many Safari versions
+
+
+16. CALL SIGNALING FLOW
+
+Calls use WebRTC for media and Django Channels for signaling.
+
+Starting call:
+1. Caller clicks Voice or Video.
+2. Browser requests microphone/camera.
+3. RTCPeerConnection is created.
+4. Local audio/video tracks are added.
+5. Caller creates an SDP offer.
+6. Frontend sends call_offer through WebSocket.
+7. Backend creates or updates CallSession.
+8. Backend relays call_offer.
+
+Receiving call:
+1. Recipient receives call_offer.
+2. Call overlay becomes incoming.
+3. Ringtone starts.
+4. Recipient can accept or decline.
+
+Accepting:
+1. Recipient requests local media.
+2. Recipient sets the remote SDP.
+3. Recipient creates an SDP answer.
+4. Recipient sends call_answer.
+5. Both peers exchange ICE candidates.
+6. WebRTC establishes media connection.
+
+Call message types:
+- call_offer
+- call_answer
+- call_ice
+- call_busy
+- call_end
+
+CallSession fields:
+- conversation
+- caller
+- call_id
+- call_kind
+- offer_sdp
+- answer_sdp
+- status
+- expires_at
+
+CallSession status:
+- ringing
+- connected
+- ended
+
+STUN server:
+- stun.l.google.com:19302
+
+Important limitation:
+A production strict-NAT deployment needs TURN server credentials.
+STUN alone cannot guarantee every mobile network path.
+
+
+17. WEBSOCKET AUTHENTICATION
+
+ChatConsumer:
+1. Reads conversation_id.
+2. Verifies user authentication.
+3. Verifies user membership in the conversation.
+4. Adds the channel to a conversation group.
+
+Room name:
+chat_{conversationId}
+
+Any event sent to this room is distributed to all connected members.
+
+
+18. DATABASE MODELS
+
+Main models:
+- User: Django built-in account model
+- Conversation: Direct chat between members
+- Message: Text or voice message record
+- AudioAttachment: Audio binary and metadata
+- MessageReaction: Emoji reaction
+- ConversationReadState: Last-read message
+- UserPresence: Last seen time
+- UserAvatar: Profile image binary
+- PushSubscription: Push endpoint and keys
+- CallSession: Active call state
+
+Simplified relationships:
+
+User
+  |
+  | many-to-many
+  v
+Conversation
+  |
+  | one-to-many
+  v
+Message
+  |
+  | optional one-to-one
+  v
+AudioAttachment
+
+Other relationships:
+- Message.reply_to -> Message
+- Message.hidden_by -> User
+- ConversationReadState -> User and Conversation
+- PushSubscription -> User
+- CallSession -> User and Conversation
+
+
+19. FRONTEND STATE
+
+Main reactive variables:
+- user
+- conversations
+- activeConversation
+- messages
+- messageText
+- replyingTo
+- editingMessageId
+- socket
+- activePresence
+- callState
+- callType
+- pushNotificationsEnabled
+- chatTheme
+
+Main state transitions:
+
+Logged out
+   |
+   v
+Authenticated
+   |
+   v
+Conversation open
+   |
+   v
+Messages updated
+   |
+   v
+Call outgoing/incoming/connected
+
+
+20. MOBILE RESPONSIVENESS
+
+Frontend mobile behavior includes:
+- Separate sidebar and chat panel
+- 16px text inputs to reduce iPhone zoom
+- Safe-area bottom spacing
+- Swipe-to-reply
+- Mobile native or compact audio controls
+- Touch-friendly call buttons
+- Mobile viewport and visual viewport handling
+
+
+21. DEPLOYMENT FLOW
+
+Backend:
+1. Source pushed to GitHub.
+2. Railway builds Dockerfile.
+3. Pre-deploy migration runs.
+4. Daphne starts config.asgi:application.
+5. Railway exposes HTTPS and WSS endpoints.
+
+Frontend:
+1. Source pushed to GitHub.
+2. Vercel installs dependencies.
+3. Vite builds Vue application.
+4. Vercel deploys static frontend.
+5. /api/* requests are rewritten to Railway.
+
+
+22. SIMPLE 2-MINUTE EXPLANATION
+
+"This project is a full-stack real-time chat application.
+The frontend is built in Vue 3 and uses REST APIs and WebSockets.
+Django REST Framework handles authentication and database operations,
+while Django Channels handles real-time messaging and call signaling.
+
+The database stores users, conversations, messages, reactions, audio,
+images, presence, push subscriptions and call sessions.
+
+The frontend maintains reactive state for conversations, messages,
+unread counts and active calls. Push notifications use service workers
+and VAPID Web Push.
+
+Voice and video calls use WebRTC. The server only exchanges SDP offers,
+answers and ICE candidates. The actual media is transmitted peer-to-peer.
+
+The frontend is deployed on Vercel and the backend runs on Railway."
+
+
+23. COMMON VIVA QUESTIONS
+
+Why REST and WebSockets together?
+REST is used for authentication and CRUD operations.
+WebSockets are used for instant event delivery.
+
+Why Django Channels?
+Channels adds WebSocket support to Django and supports conversation groups.
+
+How are unread counts calculated?
+Django compares message IDs against ConversationReadState.last_read_message_id.
+
+Why store audio separately?
+It prevents large audio binary data from loading with normal message history.
+
+How are voice/video media sent?
+WebRTC sends audio/video peer-to-peer after signaling is complete.
+
+Why call signaling needs a server?
+Peers need a way to exchange connection offers, answers and ICE candidates.
+
+What is STUN?
+STUN helps discover public network addresses for WebRTC.
+
+What is TURN?
+TURN relays media when direct peer-to-peer connection fails.
+
+How are push notifications delivered?
+The backend sends Web Push payloads to stored browser push subscriptions.
+
+How are users identified in search?
+By unique case-insensitive username.
+
+How are passwords protected?
+Django hashes passwords and verifies passwords against hashes.
+
+What are main future improvements?
+- Redis-backed Channels
+- TURN server
+- End-to-end encryption
+- Message pagination
+- Object storage for media
+- Native iOS/Android packaging
+- Automated frontend tests
+- Better call presence and call history
