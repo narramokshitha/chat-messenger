@@ -246,7 +246,7 @@ async function encryptMessageText(text) {
   if (!remotePublicKeyData) {
     for (let attempt = 0; attempt < 5 && !remotePublicKeyData; attempt += 1) {
       try {
-        const keyResponse = await api(`/api/users/${recipient.id}/encryption-key/`)
+        const keyResponse = await apiWithTransientRetry(`/api/users/${recipient.id}/encryption-key/`)
         remotePublicKeyData = keyResponse.public_key
       } catch {
         remotePublicKeyData = null
@@ -342,6 +342,20 @@ async function api(path, options = {}) {
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.detail || data.error || `Request failed (${response.status})`)
   return data
+}
+
+async function apiWithTransientRetry(path, options = {}, attempts = 3) {
+  let lastError
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await api(path, options)
+    } catch (error) {
+      lastError = error
+      if (!/Request failed \((502|503|504)\)/.test(error.message) || attempt === attempts) break
+      await new Promise(resolve => window.setTimeout(resolve, attempt * 500))
+    }
+  }
+  throw lastError
 }
 
 function pushApplicationServerKey(publicKey) {
@@ -1642,7 +1656,7 @@ async function sendMessage() {
       if (socket.value?.readyState === WebSocket.OPEN) {
         socket.value.send(JSON.stringify(payload))
       } else {
-        const sentMessage = await api(`/api/conversations/${conversationId}/messages/`, {
+        const sentMessage = await apiWithTransientRetry(`/api/conversations/${conversationId}/messages/`, {
           method: 'POST',
           body: JSON.stringify(payload),
         })
