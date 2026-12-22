@@ -1914,19 +1914,26 @@ function startRefresh() {
   clearInterval(presenceTimer)
   refreshTimer = window.setInterval(refreshWorkspace, 5000)
   void sendPresenceHeartbeat()
+  void refreshActivePresence()
   presenceTimer = window.setInterval(async () => {
     await sendPresenceHeartbeat()
-    const conversationId = activeConversation.value?.id
-    if (conversationId) await refreshConversationPresence(conversationId)
-  }, 30_000)
+    await refreshActivePresence()
+  }, 10_000)
 }
 
 async function sendPresenceHeartbeat() {
   try {
     await api('/api/auth/presence/', { method: 'POST' })
   } catch (error) {
-    presenceError.value = error.message
+    // Presence heartbeats do not determine the recipient's displayed status.
+    return
   }
+}
+
+async function refreshActivePresence() {
+  const conversationId = activeConversation.value?.id
+  if (!conversationId) return
+  await refreshConversationPresence(conversationId)
 }
 
 async function deleteConversation(conversation) {
