@@ -46,6 +46,7 @@ visualViewport?.addEventListener('resize', updateVisualViewport)
 visualViewport?.addEventListener('scroll', updateVisualViewport)
 
 const user = ref(null)
+const authInitialized = ref(false)
 const csrfToken = ref('')
 const pushPublicKey = ref('')
 const pushConfigChecked = ref(false)
@@ -290,6 +291,7 @@ async function bootstrap() {
     user.value = await api('/api/auth/me/')
   } catch {
     user.value = null
+    authInitialized.value = true
     return
   }
 
@@ -303,6 +305,8 @@ async function bootstrap() {
     void refreshPushNotificationState()
   } catch (error) {
     chatError.value = `Couldn't load conversations: ${error.message}`
+  } finally {
+    authInitialized.value = true
   }
 }
 
@@ -2016,7 +2020,11 @@ function clearSearchHistory() {
 
 <template>
   <main class="app-shell">
-    <section v-if="!user" class="auth-card">
+    <section v-if="!authInitialized" class="session-loading" role="status">
+      <span class="brand-mark">C</span>
+      <span>Restoring your session…</span>
+    </section>
+    <section v-else-if="!user" class="auth-card">
       <div class="auth-brand-panel">
         <div class="auth-brand-lockup">
           <span class="brand-mark">C</span>

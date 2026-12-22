@@ -98,6 +98,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   box-shadow: var(--shadow-card);
 }
 
+.session-loading { display: grid; justify-items: center; gap: 12px; color: #74808a; font-size: 12px; font-weight: 650; }
 .auth-brand-panel { display: flex; flex-direction: column; justify-content: space-between; padding: 42px; border-right: 1px solid #e8ecef; background: #f7f9fa; }
 .auth-brand-lockup { display: flex; align-items: center; gap: 11px; color: #263745; font-size: 14px; letter-spacing: -0.02em; }
 .auth-brand-copy { max-width: 340px; margin: auto 0; padding: 48px 0; }
