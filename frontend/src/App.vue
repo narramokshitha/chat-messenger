@@ -2164,11 +2164,11 @@ function clearSearchHistory() {
             v-for="conversation in conversations"
             :key="conversation.id"
             class="conversation-row"
-            :class="{ selected: activeConversation?.id === conversation.id }"
+            :class="{ selected: mobileChatOpen && activeConversation?.id === conversation.id }"
           >
             <button
               class="conversation"
-              :aria-current="activeConversation?.id === conversation.id ? 'true' : undefined"
+              :aria-current="mobileChatOpen && activeConversation?.id === conversation.id ? 'true' : undefined"
               @click="openConversation(conversation)"
             >
               <span class="avatar">
