@@ -86,3 +86,20 @@ class CallSession(models.Model):
     status = models.CharField(max_length=16, default="ringing")
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
+
+
+class ScheduledMessage(models.Model):
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name="scheduled_messages")
+    sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name="scheduled_messages")
+    recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name="received_scheduled_messages")
+    content = models.TextField()
+    reply_to = models.ForeignKey(
+        Message,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="scheduled_replies",
+    )
+    status = models.CharField(max_length=16, default="pending")
+    created_at = models.DateTimeField(auto_now_add=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)

@@ -18,6 +18,7 @@ Users can:
 - Update username and password
 - View online/last-seen status
 - Receive push notifications
+- Schedule a message to send when the recipient comes online
 - Start voice and video calls
 - Use the application on mobile and desktop
 

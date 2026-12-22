@@ -15,7 +15,7 @@ from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
 
 from .consumers import ChatConsumer
-from .models import AudioAttachment, CallSession, Conversation, Message, MessageReaction, PushSubscription, UserAvatar, UserPresence
+from .models import AudioAttachment, CallSession, Conversation, Message, MessageReaction, PushSubscription, ScheduledMessage, UserAvatar, UserPresence
 from .push_notifications import send_message_notifications
 
 
@@ -32,6 +32,74 @@ class SessionCookieTests(TestCase):
         session_cookie = response.cookies[settings.SESSION_COOKIE_NAME]
         self.assertEqual(int(session_cookie["max-age"]), settings.SESSION_COOKIE_AGE)
         self.assertTrue(session_cookie["httponly"])
+
+
+class ScheduledMessageApiTests(TestCase):
+    def setUp(self):
+        self.sender = User.objects.create_user(username="sender", password="password")
+        self.recipient = User.objects.create_user(username="recipient", password="password")
+        self.conversation = Conversation.objects.create()
+        self.conversation.members.add(self.sender, self.recipient)
+        self.sender_client = Client()
+        self.sender_client.force_login(self.sender)
+        self.recipient_client = Client()
+        self.recipient_client.force_login(self.recipient)
+
+    def test_scheduled_message_waits_then_delivers_when_recipient_checks_in(self):
+        create_response = self.sender_client.post(
+            "/api/scheduled-messages/",
+            data=json.dumps({
+                "conversation_id": self.conversation.id,
+                "content": "See you when you are online",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(create_response.status_code, 201)
+        scheduled_id = create_response.json()["id"]
+        scheduled = ScheduledMessage.objects.get(id=scheduled_id)
+        self.assertEqual(scheduled.status, "pending")
+        self.assertFalse(
+            Message.objects.filter(
+                conversation=self.conversation,
+                content="See you when you are online",
+            ).exists(),
+        )
+
+        list_response = self.sender_client.get(
+            f"/api/scheduled-messages/?conversation_id={self.conversation.id}"
+        )
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(len(list_response.json()), 1)
+
+        heartbeat_response = self.recipient_client.post(
+            "/api/auth/presence/",
+            data=json.dumps({}),
+            content_type="application/json",
+        )
+        self.assertEqual(heartbeat_response.status_code, 204)
+        scheduled.refresh_from_db()
+        self.assertEqual(scheduled.status, "delivered")
+        self.assertTrue(
+            Message.objects.filter(
+                conversation=self.conversation,
+                sender=self.sender,
+                content="See you when you are online",
+            ).exists(),
+        )
+
+    def test_sender_can_cancel_scheduled_message(self):
+        scheduled = ScheduledMessage.objects.create(
+            conversation=self.conversation,
+            sender=self.sender,
+            recipient=self.recipient,
+            content="Cancel me",
+        )
+        response = self.sender_client.delete(
+            f"/api/scheduled-messages/{scheduled.id}/"
+        )
+        self.assertEqual(response.status_code, 204)
+        scheduled.refresh_from_db()
+        self.assertEqual(scheduled.status, "cancelled")
 
 
 class PushSubscriptionApiTests(TestCase):

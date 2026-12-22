@@ -69,6 +69,8 @@ const conversations = ref([])
 const activeConversation = ref(null)
 const activePresence = ref(null)
 const presenceError = ref('')
+const scheduledMessages = ref([])
+const scheduleOnOnline = ref(false)
 const mobileChatOpen = ref(false)
 const chatBackSwipeActive = ref(false)
 const chatBackSwipeOffset = ref(0)
@@ -371,6 +373,7 @@ async function logout() {
 
 async function loadWorkspace() {
   conversations.value = sortConversationsByRecentActivity(await api('/api/conversations/'))
+  await loadScheduledMessages()
   connectCallSockets()
   const active = conversations.value.find(conversation => conversation.id === activeConversation.value?.id)
   if (active) {
@@ -380,6 +383,15 @@ async function loadWorkspace() {
         ? { ...message, is_read: readStatus.get(message.id) }
         : message
     ))
+  }
+
+  async function loadScheduledMessages(conversationId = null) {
+    try {
+      const query = conversationId ? `?conversation_id=${conversationId}` : ''
+      scheduledMessages.value = await api(`/api/scheduled-messages/${query}`)
+    } catch {
+      scheduledMessages.value = []
+    }
   }
 }
 
@@ -666,6 +678,8 @@ async function startConversation(otherUser) {
 
 async function openConversation(conversation) {
   activeConversation.value = conversation
+  scheduleOnOnline.value = false
+  await loadScheduledMessages(conversation.id)
   connectCallSockets()
   mobileChatOpen.value = true
   chatError.value = ''
@@ -1506,6 +1520,15 @@ function audioMessageUrl(message) {
   return `${API}${message.audio_url}`
 }
 
+async function cancelScheduledMessage(scheduledId) {
+  try {
+    await api(`/api/scheduled-messages/${scheduledId}/`, { method: 'DELETE' })
+    scheduledMessages.value = scheduledMessages.value.filter(item => item.id !== scheduledId)
+  } catch (error) {
+    chatError.value = `Couldn't cancel scheduled message: ${error.message}`
+  }
+}
+
 async function sendMessage() {
   const content = messageText.value.trim()
   if (!content || !activeConversation.value || sendingMessage.value || audioRecording.value || audioRecordingPending.value) return
@@ -1515,6 +1538,25 @@ async function sendMessage() {
   const replyId = replyingTo.value?.id
   sendingMessage.value = true
   try {
+    if (scheduleOnOnline.value) {
+      const scheduled = await api('/api/scheduled-messages/', {
+        method: 'POST',
+        body: JSON.stringify({
+          conversation_id: conversationId,
+          content,
+          reply_to_id: replyingTo.value?.id || null,
+        }),
+      })
+      scheduledMessages.value = [
+        scheduled,
+        ...scheduledMessages.value.filter(item => item.id !== scheduled.id),
+      ]
+      messageText.value = ''
+      scheduleOnOnline.value = false
+      replyingTo.value = null
+      chatError.value = ''
+      return
+    }
     if (isEditing) {
       const response = await api(
         `/api/conversations/${conversationId}/messages/${editingMessageId.value}/`,
@@ -2381,17 +2423,43 @@ function clearSearchHistory() {
         </div>
 
         <form v-if="activeConversation" class="composer" @submit.prevent="sendMessage">
-          <div v-if="replyingTo || editingMessageId" class="composer-context">
+          <div v-if="replyingTo || editingMessageId || scheduleOnOnline" class="composer-context">
             <span>
-              <strong>{{ editingMessageId ? 'Editing message' : `Replying to ${displayName(replyingTo.sender)}` }}</strong>
+              <strong>{{ scheduleOnOnline
+                ? `Send when ${activeName} is online`
+                : editingMessageId
+                  ? 'Editing message'
+                  : `Replying to ${displayName(replyingTo.sender)}` }}</strong>
               <small v-if="replyingTo">{{ replyingTo.content || (replyingTo.audio_url ? '🎙️ Voice message' : '') }}</small>
+              <small v-if="scheduleOnOnline && !replyingTo">The message stays pending until the recipient comes online.</small>
             </span>
-            <button type="button" aria-label="Cancel reply or edit" @click="cancelComposerAction">×</button>
+            <button
+              type="button"
+              aria-label="Cancel reply, schedule, or edit"
+              @click="scheduleOnOnline ? scheduleOnOnline = false : cancelComposerAction()"
+            >×</button>
           </div>
           <div v-if="audioRecording || audioRecordingPending" class="audio-recording-status" role="status">
             <span class="audio-recording-pulse" aria-hidden="true"></span>
             <span>{{ audioRecordingPending ? 'Waiting for microphone…' : `Recording ${formatRecordingDuration(recordingSeconds)} · tap stop to send` }}</span>
             <button v-if="audioRecording" type="button" @click="cancelAudioRecording">Cancel</button>
+          </div>
+          <div
+            v-if="scheduledMessages.filter(item => item.conversation === activeConversation.id).length"
+            class="scheduled-message-list"
+          >
+            <span>Waiting for {{ activeName }}</span>
+            <button
+              v-for="scheduled in scheduledMessages.filter(item => item.conversation === activeConversation.id)"
+              :key="scheduled.id"
+              type="button"
+              class="scheduled-message-item"
+              :title="scheduled.content"
+              @click="cancelScheduledMessage(scheduled.id)"
+            >
+              <small>{{ scheduled.content }}</small>
+              <span aria-label="Cancel scheduled message">×</span>
+            </button>
           </div>
           <div class="composer-emoji">
             <button
@@ -2418,6 +2486,20 @@ function clearSearchHistory() {
             @select="rememberComposerSelection"
           />
           <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
+          <button
+            type="button"
+            class="schedule-send-button"
+            :class="{ active: scheduleOnOnline }"
+            :disabled="editingMessageId || sendingMessage || audioRecording || audioRecordingPending || activePresence?.is_online"
+            :aria-label="scheduleOnOnline ? 'Cancel send when online' : 'Schedule message until recipient is online'"
+            :title="scheduleOnOnline ? 'Send when online is enabled' : 'Send when recipient is online'"
+            @click="scheduleOnOnline = !scheduleOnOnline"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.5" />
+              <path d="M12 7.5v5l3.2 2" />
+            </svg>
+          </button>
           <button
             type="button"
             class="audio-record-button"

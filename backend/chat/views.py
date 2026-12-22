@@ -33,11 +33,50 @@ from .models import (
     Message,
     MessageReaction,
     PushSubscription,
+    ScheduledMessage,
     UserAvatar,
     UserPresence,
 )
 from .push_notifications import send_call_notifications, send_message_notifications
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
+
+
+def deliver_scheduled_messages_for(recipient):
+    scheduled_messages = (
+        ScheduledMessage.objects
+        .filter(recipient=recipient, status="pending")
+        .select_related("conversation", "sender", "reply_to")
+    )
+    for scheduled in scheduled_messages:
+        if not scheduled.conversation.members.filter(pk=recipient.pk).exists():
+            scheduled.status = "cancelled"
+            scheduled.save(update_fields=["status"])
+            continue
+
+        with transaction.atomic():
+            message = Message.objects.create(
+                conversation=scheduled.conversation,
+                sender=scheduled.sender,
+                content=scheduled.content,
+                reply_to=scheduled.reply_to,
+            )
+            payload = MessageSerializer(
+                message,
+                context={"request": None},
+            ).data
+            scheduled.status = "delivered"
+            scheduled.delivered_at = timezone.now()
+            scheduled.save(update_fields=["status", "delivered_at"])
+
+        async_to_sync(get_channel_layer().group_send)(
+            f"chat_{scheduled.conversation_id}",
+            {"type": "chat.message", "message": payload},
+        )
+        send_message_notifications(
+            scheduled.conversation_id,
+            scheduled.sender_id,
+            scheduled.content,
+        )
 
 
 def visible_messages_prefetch(user):
@@ -213,6 +252,87 @@ def presence_heartbeat(request):
         user=request.user,
         defaults={"last_seen": timezone.now()},
     )
+    deliver_scheduled_messages_for(request.user)
+    return Response(status=204)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def scheduled_messages(request):
+    if request.method == "GET":
+        conversation_id = request.query_params.get("conversation_id")
+        scheduled = ScheduledMessage.objects.filter(
+            sender=request.user,
+            status="pending",
+        ).select_related("conversation", "recipient", "reply_to").order_by("-created_at")
+        if conversation_id:
+            scheduled = scheduled.filter(conversation_id=conversation_id)
+        return Response([
+            {
+                "id": item.id,
+                "conversation": item.conversation_id,
+                "recipient": item.recipient_id,
+                "recipient_username": item.recipient.username,
+                "content": item.content,
+                "reply_to_id": item.reply_to_id,
+                "created_at": item.created_at.isoformat(),
+            }
+            for item in scheduled
+        ])
+
+    conversation_id = request.data.get("conversation_id")
+    content = request.data.get("content", "").strip()
+    reply_to_id = request.data.get("reply_to_id")
+    conversation = get_object_or_404(
+        Conversation.objects.filter(members=request.user),
+        pk=conversation_id,
+    )
+    if not content:
+        return Response({"detail": "Enter a message to schedule."}, status=400)
+
+    recipient = conversation.members.exclude(pk=request.user.pk).first()
+    if recipient is None:
+        return Response({"detail": "A recipient is required."}, status=400)
+
+    reply_to = None
+    if reply_to_id:
+        reply_to = get_object_or_404(
+            Message.objects.filter(
+                conversation=conversation,
+            ).exclude(hidden_by=request.user),
+            pk=reply_to_id,
+        )
+
+    scheduled = ScheduledMessage.objects.create(
+        conversation=conversation,
+        sender=request.user,
+        recipient=recipient,
+        content=content,
+        reply_to=reply_to,
+    )
+    return Response({
+        "id": scheduled.id,
+        "conversation": scheduled.conversation_id,
+        "recipient": scheduled.recipient_id,
+        "recipient_username": recipient.username,
+        "content": scheduled.content,
+        "reply_to_id": scheduled.reply_to_id,
+        "created_at": scheduled.created_at.isoformat(),
+    }, status=201)
+
+
+@api_view(["DELETE"])
+@permission_classes([IsAuthenticated])
+def cancel_scheduled_message(request, scheduled_pk):
+    scheduled = get_object_or_404(
+        ScheduledMessage.objects.filter(
+            sender=request.user,
+            status="pending",
+        ),
+        pk=scheduled_pk,
+    )
+    scheduled.status = "cancelled"
+    scheduled.save(update_fields=["status"])
     return Response(status=204)
 
 

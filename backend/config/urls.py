@@ -30,6 +30,8 @@ urlpatterns = [
     path("api/auth/presence/", views.presence_heartbeat),
     path("api/push/config/", views.push_config),
     path("api/push/subscriptions/", views.push_subscriptions),
+    path("api/scheduled-messages/", views.scheduled_messages),
+    path("api/scheduled-messages/<int:scheduled_pk>/", views.cancel_scheduled_message),
     path("api/calls/incoming/", views.incoming_calls),
     path("api/calls/<int:conversation_pk>/", views.call_session),
     path("api/calls/<int:conversation_pk>/<str:call_id>/", views.update_call_session),
