@@ -8,12 +8,6 @@ const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
 const MAX_AUDIO_RECORDING_MS = 2 * 60 * 1000
 const MESSAGE_REPLY_SWIPE_THRESHOLD = 72
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
-const CHAT_THEMES = [
-  { id: "classic", label: "Classic" },
-  { id: "sunset", label: "Sunset" },
-  { id: "ocean", label: "Ocean" },
-  { id: "meadow", label: "Meadow" },
-]
 
 const API = import.meta.env.DEV
   ? import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`
@@ -94,7 +88,6 @@ const replyingTo = ref(null)
 const editingMessageId = ref(null)
 const deleteMessageTarget = ref(null)
 const reactionPickerMessageId = ref(null)
-const chatTheme = ref("classic")
 const emojiPickerOpen = ref(false)
 const composerInput = ref(null)
 const profileDialogOpen = ref(false)
@@ -1814,31 +1807,6 @@ function formatMessageTime(timestamp) {
   }).format(date)
 }
 
-function themeStorageKey(conversationId) {
-  return `chathub-theme:${user.value?.id || 'anonymous'}:${conversationId}`
-}
-
-function loadChatTheme(conversationId) {
-  try {
-    const savedTheme = localStorage.getItem(themeStorageKey(conversationId))
-    return CHAT_THEMES.some(theme => theme.id === savedTheme) ? savedTheme : "classic"
-  } catch {
-    return "classic"
-  }
-}
-
-function cycleChatTheme() {
-  const currentIndex = CHAT_THEMES.findIndex(theme => theme.id === chatTheme.value)
-  chatTheme.value = CHAT_THEMES[(currentIndex + 1) % CHAT_THEMES.length].id
-  if (!activeConversation.value) return
-
-  try {
-    localStorage.setItem(themeStorageKey(activeConversation.value.id), chatTheme.value)
-  } catch (error) {
-    chatError.value = `Couldn't save chat theme: ${error.message}`
-  }
-}
-
 function toggleReactionPicker(messageId) {
   emojiPickerOpen.value = false
   reactionPickerMessageId.value = reactionPickerMessageId.value === messageId ? null : messageId
@@ -1874,9 +1842,6 @@ const activeAvatarPerson = computed(() => {
   )
   return conversationAvatar(refreshedConversation || activeConversation.value)
 })
-const activeThemeLabel = computed(() =>
-  CHAT_THEMES.find(theme => theme.id === chatTheme.value)?.label || "Classic",
-)
 const lastOutgoingMessageId = computed(() =>
   messages.value.filter(message => message.sender.id === user.value?.id).at(-1)?.id,
 )
@@ -1911,9 +1876,6 @@ watch(activeConversation, (conversation) => {
   }
   if (conversation) {
     document.title = `${conversationName(conversation)} — Chat Messenger`
-    chatTheme.value = loadChatTheme(conversation.id)
-  } else {
-    chatTheme.value = "classic"
   }
 })
 
@@ -2285,10 +2247,7 @@ function clearSearchHistory() {
 
       <section
         class="chat-panel"
-        :class="[
-          `theme-${chatTheme}`,
-          { 'chat-back-swipe-active': chatBackSwipeActive },
-        ]"
+        :class="{ 'chat-back-swipe-active': chatBackSwipeActive }"
         :style="{ '--chat-back-swipe-offset': `${chatBackSwipeOffset}px` }"
         @pointerdown="startChatBackSwipe"
         @pointermove="moveChatBackSwipe"
@@ -2336,17 +2295,6 @@ function clearSearchHistory() {
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm16 4 4-3v12l-4-3V9Z" />
               </svg>
-            </button>
-            <button
-              class="theme-button"
-              type="button"
-              :title="`Chat theme: ${activeThemeLabel}`"
-              :aria-label="`Change chat theme. Current theme: ${activeThemeLabel}`"
-              :disabled="!activeConversation"
-              @click="cycleChatTheme"
-            >
-              <span class="theme-button-icon" aria-hidden="true">◐</span>
-              <span>Theme</span>
             </button>
           </div>
         </header>

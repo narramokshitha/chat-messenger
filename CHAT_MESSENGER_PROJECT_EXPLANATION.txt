@@ -490,7 +490,6 @@ Main reactive variables:
 - callState
 - callType
 - pushNotificationsEnabled
-- chatTheme
 
 Main state transitions:
 

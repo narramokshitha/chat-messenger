@@ -307,9 +307,6 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   grid-template-rows: 76px minmax(0, 1fr) auto;
   background: #f8fafb;
 }
-.chat-panel.theme-sunset { --chat-accent: #b95742; --chat-accent-soft: #fff0eb; --chat-bubble-own: #c36850; }
-.chat-panel.theme-ocean { --chat-accent: #197c91; --chat-accent-soft: #e8f7fa; --chat-bubble-own: #25899d; }
-.chat-panel.theme-meadow { --chat-accent: #47825b; --chat-accent-soft: #edf7ef; --chat-bubble-own: #548d65; }
 .chat-header { position: relative; z-index: 1; display: flex; align-items: center; gap: 13px; padding: 0 30px; border-bottom: 1px solid rgba(220, 227, 223, 0.92); background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(20px) saturate(140%); }
 .chat-title { min-width: 0; flex: 1; display: grid; }
 .chat-title strong { overflow: hidden; color: #263945; font-size: 15px; letter-spacing: -0.025em; text-overflow: ellipsis; white-space: nowrap; }
@@ -335,23 +332,6 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .call-actions.incoming { gap: 32px; }
 .call-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .call-video.local { inset: auto 16px 16px auto; width: 120px; height: 180px; border: 2px solid white; border-radius: 14px; object-fit: cover; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); }
-.theme-button {
-  height: 36px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  place-items: center;
-  border: 1px solid #e2e8eb;
-  border-radius: 8px;
-  padding: 0 11px;
-  background: transparent;
-  color: var(--chat-accent);
-  font-size: 12px;
-  font-weight: 700;
-}
-.theme-button:hover:not(:disabled) { border-color: var(--chat-accent-soft); background: var(--chat-accent-soft); }
-.theme-button:disabled { cursor: default; opacity: 0.5; }
-.theme-button-icon { font-size: 16px; }
 .mobile-back-button { display: none; }
 .messages { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 34px clamp(20px, 4vw, 52px) 24px; background:
     radial-gradient(circle at 78% 18%, rgba(84, 142, 137, 0.045), transparent 22%),
@@ -676,9 +656,6 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   .composer > .audio-record-button { width: 38px; height: 40px; }
   .schedule-send-button { width: 38px; height: 40px; }
   .emoji-toggle { width: 40px; height: 44px; }
-  .theme-button { width: 36px; justify-content: center; padding: 0; }
-  .theme-button span:last-child { display: none; }
-  .theme-button-icon { font-size: 18px; }
 }
 
 @media (prefers-reduced-motion: reduce) and (max-width: 760px) {
