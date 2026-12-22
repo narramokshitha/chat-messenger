@@ -2237,6 +2237,13 @@ function clearSearchHistory() {
                   alt=""
                   @error="hideFailedAvatar"
                 />
+                <span
+                  v-if="conversation.other_member_online"
+                  class="avatar-online-dot"
+                  role="img"
+                  :aria-label="`${displayName(conversationAvatar(conversation))} is online`"
+                  title="Online"
+                ></span>
               </span>
               <span class="conversation-copy">
                 <strong>{{ conversationName(conversation) }}</strong>

@@ -324,11 +324,16 @@ class PresenceApiTests(TestCase):
         self.assertTrue(response.json()["is_online"])
         self.assertIsNotNone(response.json()["last_seen"])
 
+        conversations_response = self.alice_client.get("/api/conversations/")
+        self.assertTrue(conversations_response.json()[0]["other_member_online"])
+
         UserPresence.objects.filter(user=self.bob).update(
             last_seen=timezone.now() - timedelta(seconds=31),
         )
         response = self.alice_client.get(f"/api/conversations/{self.conversation.id}/presence/")
         self.assertFalse(response.json()["is_online"])
+        conversations_response = self.alice_client.get("/api/conversations/")
+        self.assertFalse(conversations_response.json()[0]["other_member_online"])
 
     def test_presence_is_limited_to_conversation_members(self):
         response = self.eve_client.get(f"/api/conversations/{self.conversation.id}/presence/")

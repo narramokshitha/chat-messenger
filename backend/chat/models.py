@@ -1,5 +1,8 @@
+from datetime import timedelta
+
 from django.contrib.auth.models import User
 from django.db import models
+from django.utils import timezone
 
 
 class Conversation(models.Model):
@@ -59,6 +62,10 @@ class ConversationReadState(models.Model):
 class UserPresence(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="presence")
     last_seen = models.DateTimeField()
+
+    @property
+    def is_online(self):
+        return self.last_seen >= timezone.now() - timedelta(seconds=30)
 
 
 class UserAvatar(models.Model):

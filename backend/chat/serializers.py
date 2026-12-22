@@ -1,7 +1,15 @@
 from django.contrib.auth.models import User
 from rest_framework import serializers
 
-from .models import AudioAttachment, Conversation, ConversationReadState, Message, UserAvatar
+from .models import (
+    AudioAttachment,
+    Conversation,
+    ConversationReadState,
+    Message,
+    UserAvatar,
+    UserPresence,
+)
+
 
 class UserSerializer(serializers.ModelSerializer):
     display_name = serializers.SerializerMethodField()
@@ -129,11 +137,29 @@ class ConversationSerializer(serializers.ModelSerializer):
     members = UserSerializer(many=True, read_only=True)
     messages = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
+    other_member_online = serializers.SerializerMethodField()
 
     class Meta:
         model = Conversation
-        fields = ["id", "name", "members", "messages", "unread_count", "created_at"]
+        fields = ["id", "name", "members", "messages", "unread_count", "other_member_online", "created_at"]
         read_only_fields = ["id", "created_at"]
+
+    def get_other_member_online(self, obj):
+        request = self.context.get("request")
+        if request is None or not request.user.is_authenticated:
+            return False
+
+        other_member = next(
+            (member for member in obj.members.all() if member.pk != request.user.pk),
+            None,
+        )
+        if other_member is None:
+            return False
+
+        try:
+            return other_member.presence.is_online
+        except UserPresence.DoesNotExist:
+            return False
 
     def get_unread_count(self, obj):
         request = self.context.get("request")

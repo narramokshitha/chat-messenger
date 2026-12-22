@@ -570,8 +570,9 @@ def conversation_presence(request, conversation_pk):
     if other_member is None:
         return Response({"detail": "No other conversation member was found."}, status=404)
 
-    last_seen = UserPresence.objects.filter(user=other_member).values_list("last_seen", flat=True).first()
-    is_online = last_seen is not None and last_seen >= timezone.now() - timedelta(seconds=30)
+    presence = UserPresence.objects.filter(user=other_member).first()
+    last_seen = presence.last_seen if presence else None
+    is_online = presence.is_online if presence else False
     return Response({"is_online": is_online, "last_seen": last_seen})
 
 
@@ -589,7 +590,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return (
             Conversation.objects.filter(members=self.request.user)
-            .prefetch_related("members", visible_messages_prefetch(self.request.user))
+            .prefetch_related("members", "members__presence", visible_messages_prefetch(self.request.user))
             .distinct()
         )
 
@@ -621,6 +622,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
             conversation.members.add(request.user, other)
         conversation = Conversation.objects.prefetch_related(
             "members",
+            "members__presence",
             visible_messages_prefetch(request.user),
         ).get(pk=conversation.pk)
         return Response(ConversationSerializer(conversation, context={"request": request}).data)
