@@ -141,7 +141,6 @@ let ringtoneContext = null
 let ringtoneTimer = null
 let callPollTimer = null
 let outgoingCallTimer = null
-let conversationGesture = null
 let chatBackSwipe = null
 const callSocketConnections = new Map()
 const callSocketReconnectTimers = new Map()
@@ -739,31 +738,6 @@ function endChatBackSwipe(event) {
   chatBackSwipeActive.value = false
   chatBackSwipeOffset.value = 0
   if (shouldClose) closeMobileChat()
-}
-
-function startConversationGesture(event) {
-  conversationGesture = {
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    moved: false,
-  }
-}
-
-function moveConversationGesture(event) {
-  if (!conversationGesture || conversationGesture.pointerId !== event.pointerId) return
-  const deltaX = event.clientX - conversationGesture.startX
-  const deltaY = event.clientY - conversationGesture.startY
-  if (Math.abs(deltaX) > 8 || Math.abs(deltaY) > 8) conversationGesture.moved = true
-}
-
-function openConversationFromButton(conversation) {
-  if (conversationGesture?.moved) {
-    conversationGesture = null
-    return
-  }
-  conversationGesture = null
-  void openConversation(conversation)
 }
 
 function sendCallSignal(payload) {
@@ -2181,10 +2155,7 @@ function clearSearchHistory() {
           >
             <button
               class="conversation"
-              @pointerdown="startConversationGesture"
-              @pointermove="moveConversationGesture"
-              @pointercancel="conversationGesture = null"
-              @click="openConversationFromButton(conversation)"
+              @click="openConversation(conversation)"
             >
               <span class="avatar">
                 {{ avatarInitials(conversationAvatar(conversation)) }}
