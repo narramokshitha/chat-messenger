@@ -533,6 +533,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .people-search input {
   min-width: 0;
   border: 1px solid #e0e6e9;
+  border-right: 0;
   border-radius: 8px;
   padding: 10px 11px;
   outline: none;
@@ -666,7 +667,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   .message-row.own .mobile-message-toolbar-trigger { order: -1; margin: 0 6px 0 0; }
   .message-row.mobile-actions-open .mobile-message-toolbar-trigger { border-color: #bfced6; background: #f3f6f7; color: var(--chat-accent); font-size: 19px; }
   .composer { grid-template-columns: 40px minmax(0, 1fr) 44px 38px 38px; gap: 5px; margin: 0 12px max(10px, env(safe-area-inset-bottom)); padding: 8px; border-radius: 18px; background: rgba(255, 255, 255, 0.96); box-shadow: 0 10px 28px rgba(28, 42, 54, 0.10); }
-  .composer input { height: 46px; padding: 0 12px; }
+  .composer input { height: 46px; padding: 0 12px; line-height: 46px; }
   .auth-form-panel input, .modal-label input, .people-search input, .composer input { font-size: 16px; }
   .composer > button { width: 44px; height: 44px; }
   .composer > .audio-record-button { width: 38px; height: 40px; }

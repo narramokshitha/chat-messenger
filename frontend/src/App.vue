@@ -2383,7 +2383,7 @@ function clearSearchHistory() {
                   <EmojiPicker @select="emoji => toggleReaction(message, emoji)" />
                 </div>
               </div>
-              <small v-if="isMessageGroupEnd(index) || message.edited_at" class="message-meta">
+              <small class="message-meta">
                 <time :datetime="message.created_at">{{ formatMessageTime(message.created_at) }}</time>
                 <span v-if="message.edited_at" class="message-edited">Edited</span>
                 <span v-if="message.id === lastOutgoingMessageId" class="message-status">
