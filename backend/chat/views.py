@@ -571,7 +571,7 @@ def conversation_presence(request, conversation_pk):
         return Response({"detail": "No other conversation member was found."}, status=404)
 
     last_seen = UserPresence.objects.filter(user=other_member).values_list("last_seen", flat=True).first()
-    is_online = last_seen is not None and last_seen >= timezone.now() - timedelta(seconds=90)
+    is_online = last_seen is not None and last_seen >= timezone.now() - timedelta(seconds=30)
     return Response({"is_online": is_online, "last_seen": last_seen})
 
 

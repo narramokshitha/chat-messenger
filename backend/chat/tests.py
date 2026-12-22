@@ -313,7 +313,10 @@ class PresenceApiTests(TestCase):
         self.eve_client.force_login(self.eve)
 
     def test_member_can_see_online_and_last_seen_for_conversation_partner(self):
-        UserPresence.objects.create(user=self.bob, last_seen=timezone.now())
+        UserPresence.objects.create(
+            user=self.bob,
+            last_seen=timezone.now() - timedelta(seconds=29),
+        )
 
         response = self.alice_client.get(f"/api/conversations/{self.conversation.id}/presence/")
 
@@ -322,7 +325,7 @@ class PresenceApiTests(TestCase):
         self.assertIsNotNone(response.json()["last_seen"])
 
         UserPresence.objects.filter(user=self.bob).update(
-            last_seen=timezone.now() - timedelta(minutes=5),
+            last_seen=timezone.now() - timedelta(seconds=31),
         )
         response = self.alice_client.get(f"/api/conversations/{self.conversation.id}/presence/")
         self.assertFalse(response.json()["is_online"])
