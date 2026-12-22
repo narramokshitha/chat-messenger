@@ -178,7 +178,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .brand-copy small { color: #87949e; font-size: 9px; font-weight: 700; letter-spacing: 0.1em; }
 .logout-button { flex: 0 0 auto; border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; background: transparent; color: #6f7d88; font-size: 11px; font-weight: 650; }
 .logout-button:hover { border-color: #e4e9ec; background: #f7f9fa; color: #344956; }
-.profile { position: relative; z-index: 3; top: auto; display: flex; align-items: center; gap: 11px; margin: 16px 14px 22px; border: 1px solid rgba(221, 229, 225, 0.96); border-radius: 18px; padding: 12px; background:
+.profile { position: sticky; z-index: 3; top: 90px; display: flex; align-items: center; gap: 11px; margin: 16px 14px 22px; border: 1px solid rgba(221, 229, 225, 0.96); border-radius: 18px; padding: 12px; background:
     linear-gradient(135deg, rgba(232, 241, 238, 0.82), rgba(255, 255, 255, 0.94));
   box-shadow: 0 8px 22px rgba(28, 42, 54, 0.035);
   transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
@@ -597,7 +597,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   }
   .sidebar-header { min-height: 72px; justify-content: space-between; padding: 0 16px; }
   .sidebar-header > div strong, .profile strong, .section-heading, .person span:last-child, .conversation-copy { display: revert; }
-  .profile { top: auto; margin: 16px 16px 20px; }
+  .profile { top: 88px; margin: 16px 16px 20px; }
   .notification-button { width: 36px; height: 36px; flex-basis: 36px; padding: 9px; }
   .sidebar-header { background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(16px); }
   .profile { border-radius: 16px; box-shadow: 0 6px 18px rgba(28, 42, 54, 0.035); }
