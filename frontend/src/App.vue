@@ -701,6 +701,12 @@ function closeMobileChat() {
   chatBackSwipe = null
   chatBackSwipeActive.value = false
   chatBackSwipeOffset.value = 0
+  closeSocket()
+  activeConversation.value = null
+  messages.value = []
+  activePresence.value = null
+  presenceError.value = ''
+  scheduleOnOnline.value = false
   mobileChatOpen.value = false
 }
 
