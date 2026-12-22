@@ -685,6 +685,9 @@ async function openConversation(conversation) {
   void loadScheduledMessages(conversation.id)
   connectCallSockets()
   await nextTick()
+  composerSelectionStart = 0
+  composerSelectionEnd = 0
+  composerInput.value?.setSelectionRange(0, 0)
   void (async () => {
     void refreshConversationPresence(conversation.id)
     await loadMessages(conversation.id)
