@@ -370,6 +370,15 @@ async function logout() {
   activePresence.value = null
 }
 
+async function loadScheduledMessages(conversationId = null) {
+  try {
+    const query = conversationId ? `?conversation_id=${conversationId}` : ''
+    scheduledMessages.value = await api(`/api/scheduled-messages/${query}`)
+  } catch (error) {
+    chatError.value = `Couldn't load scheduled messages: ${error.message}`
+  }
+}
+
 async function loadWorkspace() {
   conversations.value = sortConversationsByRecentActivity(await api('/api/conversations/'))
   await loadScheduledMessages()
@@ -382,15 +391,6 @@ async function loadWorkspace() {
         ? { ...message, is_read: readStatus.get(message.id) }
         : message
     ))
-  }
-
-  async function loadScheduledMessages(conversationId = null) {
-    try {
-      const query = conversationId ? `?conversation_id=${conversationId}` : ''
-      scheduledMessages.value = await api(`/api/scheduled-messages/${query}`)
-    } catch {
-      scheduledMessages.value = []
-    }
   }
 }
 
