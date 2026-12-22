@@ -368,7 +368,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .message-row:not(.own):not(.group-start) .message-bubble { border-top-left-radius: 6px; }
 .message-row.own .message-bubble { border-color: transparent; border-radius: 18px 18px 7px 18px; background: linear-gradient(145deg, #347077 0%, #245f63 100%); color: white; box-shadow: 0 8px 20px rgba(36, 95, 99, 0.18); }
 .message-row.own:not(.group-start) .message-bubble { border-top-right-radius: 6px; }
-.message-bubble p { margin: 2px 0 0; font-size: 14px; line-height: 1.62; overflow-wrap: anywhere; }
+.message-bubble p { margin: 2px 0 0; font-size: 14px; line-height: 1.62; overflow-wrap: anywhere; white-space: pre-wrap; }
 .voice-message-player { display: flex; align-items: center; gap: 9px; width: min(320px, 100%); min-height: 36px; margin-top: 4px; border-radius: 999px; padding: 3px 9px 3px 4px; background: rgba(66, 102, 125, 0.08); color: #42667d; }
 .voice-message-player audio { display: none; }
 .voice-play-button { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border: 0; border-radius: 50%; padding: 0; background: var(--chat-accent); color: white; }
@@ -497,9 +497,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   background: white;
   box-shadow: 0 14px 36px rgba(28, 42, 54, 0.14);
 }
-.composer input { width: 100%; height: 46px; border: 0; border-radius: 8px; padding: 0 12px; outline: none; background: #fff; color: #30424f; font-size: 13px; }
-.composer input::placeholder { color: #8c99a2; }
-.composer input:focus { box-shadow: none; }
+.composer textarea { width: 100%; min-height: 46px; max-height: 140px; resize: none; overflow-y: hidden; border: 0; border-radius: 8px; padding: 12px; outline: none; background: #fff; color: #30424f; font-size: 13px; line-height: 22px; }
+.composer textarea::placeholder { color: #8c99a2; }
+.composer textarea:focus { box-shadow: none; }
 .composer > button { width: 42px; height: 42px; border: 0; border-radius: 14px; background: linear-gradient(145deg, color-mix(in srgb, var(--chat-accent), white 8%), var(--chat-accent)); color: white; font-size: 17px; box-shadow: 0 6px 14px color-mix(in srgb, var(--chat-accent), transparent 72%); }
 .composer > button:hover { transform: translateY(-1px); filter: brightness(1.08); box-shadow: 0 4px 9px color-mix(in srgb, var(--chat-accent), transparent 72%); }
 .composer > button:disabled { cursor: wait; opacity: 0.7; transform: none; }
@@ -668,8 +668,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   .message-row.own .mobile-message-toolbar-trigger { order: -1; margin: 0 6px 0 0; }
   .message-row.mobile-actions-open .mobile-message-toolbar-trigger { border-color: #bfced6; background: #f3f6f7; color: var(--chat-accent); font-size: 19px; }
   .composer { grid-template-columns: 40px minmax(0, 1fr) 44px 38px 38px; gap: 5px; margin: 0 12px max(10px, env(safe-area-inset-bottom)); padding: 8px; border-radius: 18px; background: rgba(255, 255, 255, 0.96); box-shadow: 0 10px 28px rgba(28, 42, 54, 0.10); }
-  .composer input { height: 46px; padding: 0 12px; line-height: 46px; }
-  .auth-form-panel input, .modal-label input, .people-search input, .composer input { font-size: 16px; }
+  .composer textarea { min-height: 46px; padding: 12px; line-height: 22px; }
+  .auth-form-panel input, .modal-label input, .people-search input, .composer textarea { font-size: 16px; }
   .composer > button { width: 44px; height: 44px; }
   .composer > .audio-record-button { width: 38px; height: 40px; }
   .schedule-send-button { width: 38px; height: 40px; }

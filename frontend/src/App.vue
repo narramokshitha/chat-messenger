@@ -687,6 +687,7 @@ async function openConversation(conversation) {
   await nextTick()
   composerSelectionStart = 0
   composerSelectionEnd = 0
+  resizeComposer()
   composerInput.value?.setSelectionRange(0, 0)
   void (async () => {
     void refreshConversationPresence(conversation.id)
@@ -1509,16 +1510,27 @@ async function cancelScheduledMessage(scheduledId) {
 }
 
 async function sendMessage() {
-  const content = messageText.value.trim()
+  const originalText = messageText.value
+  const content = originalText.trim()
   if (!content || !activeConversation.value || sendingMessage.value || audioRecording.value || audioRecordingPending.value) return
 
   const isEditing = Boolean(editingMessageId.value)
   const conversationId = activeConversation.value.id
   const replyId = replyingTo.value?.id
+  const originalReply = replyingTo.value
   const shouldScheduleForOnline = scheduleOnOnline.value
     && Boolean(activePresence.value)
     && !activePresence.value.is_online
   if (scheduleOnOnline.value && !shouldScheduleForOnline) scheduleOnOnline.value = false
+  if (!isEditing) {
+    messageText.value = ''
+    composerSelectionStart = 0
+    composerSelectionEnd = 0
+    emojiPickerOpen.value = false
+    if (replyingTo.value?.id === replyId) replyingTo.value = null
+    if (shouldScheduleForOnline) scheduleOnOnline.value = false
+  }
+  let sendAccepted = false
   sendingMessage.value = true
   try {
     if (shouldScheduleForOnline) {
@@ -1527,16 +1539,14 @@ async function sendMessage() {
         body: JSON.stringify({
           conversation_id: conversationId,
           content,
-          reply_to_id: replyingTo.value?.id || null,
+          reply_to_id: replyId || null,
         }),
       })
+      sendAccepted = true
       scheduledMessages.value = [
         scheduled,
         ...scheduledMessages.value.filter(item => item.id !== scheduled.id),
       ]
-      messageText.value = ''
-      scheduleOnOnline.value = false
-      replyingTo.value = null
       chatError.value = ''
       return
     }
@@ -1545,18 +1555,21 @@ async function sendMessage() {
         `/api/conversations/${conversationId}/messages/${editingMessageId.value}/`,
         { method: 'PATCH', body: JSON.stringify({ content }) },
       )
+      sendAccepted = true
       replaceMessage(response)
       editingMessageId.value = null
     } else {
       const payload = { content }
-      if (replyingTo.value) payload.reply_to_id = replyingTo.value.id
+      if (replyId) payload.reply_to_id = replyId
       if (socket.value?.readyState === WebSocket.OPEN) {
         socket.value.send(JSON.stringify(payload))
+        sendAccepted = true
       } else {
         const sentMessage = await api(`/api/conversations/${conversationId}/messages/`, {
           method: 'POST',
           body: JSON.stringify(payload),
         })
+        sendAccepted = true
         recordConversationActivity(sentMessage)
         if (activeConversation.value?.id === conversationId) await loadMessages(conversationId)
       }
@@ -1573,7 +1586,16 @@ async function sendMessage() {
     }
     chatError.value = ''
   } catch (error) {
-    chatError.value = `Couldn't ${isEditing ? 'update' : 'send'} message: ${error.message}`
+    if (!isEditing && !sendAccepted && activeConversation.value?.id === conversationId && !messageText.value) {
+      messageText.value = originalText
+      if (replyId && !replyingTo.value) replyingTo.value = originalReply
+      if (shouldScheduleForOnline && activePresence.value && !activePresence.value.is_online) {
+        scheduleOnOnline.value = true
+      }
+    }
+    chatError.value = sendAccepted
+      ? `Message sent, but couldn't refresh the conversation: ${error.message}`
+      : `Couldn't ${isEditing ? 'update' : 'send'} message: ${error.message}`
   } finally {
     sendingMessage.value = false
   }
@@ -1684,8 +1706,25 @@ function rememberComposerSelection(event) {
 }
 
 function handleComposerInput(event) {
+  resizeComposer(event.target)
   rememberComposerSelection(event)
   sendTypingIndicator(event.target.value)
+}
+
+function handleComposerKeydown(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  void sendMessage()
+}
+
+function resizeComposer(textarea = composerInput.value) {
+  if (!textarea) return
+
+  textarea.style.height = 'auto'
+  const contentHeight = textarea.scrollHeight
+  const maxHeight = 140
+  textarea.style.height = `${Math.max(46, Math.min(contentHeight, maxHeight))}px`
+  textarea.style.overflowY = contentHeight > maxHeight ? 'auto' : 'hidden'
 }
 
 function toggleEmojiPicker() {
@@ -1865,6 +1904,10 @@ watch(activeConversation, (conversation) => {
   } else {
     chatTheme.value = "classic"
   }
+})
+
+watch(messageText, () => {
+  void nextTick(resizeComposer)
 })
 
 watch(activePresence, (presence) => {
@@ -2466,17 +2509,19 @@ function clearSearchHistory() {
               <EmojiPicker @select="insertEmoji" />
             </div>
           </div>
-          <input
+          <textarea
             ref="composerInput"
             v-model="messageText"
+            rows="1"
             :placeholder="editingMessageId ? 'Edit your message' : replyingTo ? 'Write a reply' : 'Write a message'"
             autocomplete="off"
             :disabled="audioRecording || audioRecordingPending || sendingMessage"
             @input="handleComposerInput"
+            @keydown="handleComposerKeydown"
             @click="rememberComposerSelection"
             @keyup="rememberComposerSelection"
             @select="rememberComposerSelection"
-          />
+          ></textarea>
           <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
           <button
             type="button"
