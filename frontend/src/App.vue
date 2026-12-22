@@ -70,6 +70,8 @@ const activeConversation = ref(null)
 const activePresence = ref(null)
 const presenceError = ref('')
 const mobileChatOpen = ref(false)
+const chatBackSwipeActive = ref(false)
+const chatBackSwipeOffset = ref(0)
 const mobileMessageToolbarId = ref(null)
 const messages = ref([])
 const swipeMessageId = ref(null)
@@ -138,6 +140,7 @@ let ringtoneTimer = null
 let callPollTimer = null
 let outgoingCallTimer = null
 let conversationGesture = null
+let chatBackSwipe = null
 const callSocketConnections = new Map()
 const callSocketReconnectTimers = new Map()
 let activeSocketReconnectTimer = null
@@ -671,6 +674,57 @@ async function openConversation(conversation) {
   void refreshConversationPresence(conversation.id)
   await loadMessages(conversation.id)
   connectSocket(conversation.id)
+}
+
+function closeMobileChat() {
+  if (callState.value) endCall('ended')
+  chatBackSwipe = null
+  chatBackSwipeActive.value = false
+  chatBackSwipeOffset.value = 0
+  mobileChatOpen.value = false
+}
+
+function startChatBackSwipe(event) {
+  if (
+    !mobileChatOpen.value
+    || !window.matchMedia('(max-width: 760px)').matches
+    || event.pointerType === 'mouse'
+    || event.clientX > 28
+  ) return
+
+  chatBackSwipe = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    axis: null,
+  }
+  event.currentTarget.setPointerCapture(event.pointerId)
+}
+
+function moveChatBackSwipe(event) {
+  if (!chatBackSwipe || event.pointerId !== chatBackSwipe.pointerId) return
+
+  const deltaX = event.clientX - chatBackSwipe.startX
+  const deltaY = event.clientY - chatBackSwipe.startY
+  if (!chatBackSwipe.axis && (Math.abs(deltaX) > 8 || Math.abs(deltaY) > 8)) {
+    chatBackSwipe.axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'horizontal' : 'vertical'
+  }
+  if (chatBackSwipe.axis !== 'horizontal' || deltaX < 0) return
+
+  event.preventDefault()
+  chatBackSwipeActive.value = true
+  chatBackSwipeOffset.value = Math.min(deltaX, window.innerWidth * 0.78)
+}
+
+function endChatBackSwipe(event) {
+  if (!chatBackSwipe || event.pointerId !== chatBackSwipe.pointerId) return
+
+  const shouldClose = chatBackSwipe.axis === 'horizontal'
+    && chatBackSwipeOffset.value >= 72
+  chatBackSwipe = null
+  chatBackSwipeActive.value = false
+  chatBackSwipeOffset.value = 0
+  if (shouldClose) closeMobileChat()
 }
 
 function startConversationGesture(event) {
@@ -2123,9 +2177,21 @@ function clearSearchHistory() {
         </div>
       </aside>
 
-      <section class="chat-panel" :class="`theme-${chatTheme}`">
+      <section
+        class="chat-panel"
+        :class="[
+          `theme-${chatTheme}`,
+          { 'chat-back-swipe-active': chatBackSwipeActive },
+        ]"
+        :style="{ '--chat-back-swipe-offset': `${chatBackSwipeOffset}px` }"
+        @pointerdown="startChatBackSwipe"
+        @pointermove="moveChatBackSwipe"
+        @pointerup="endChatBackSwipe"
+        @pointercancel="endChatBackSwipe"
+        @lostpointercapture="endChatBackSwipe"
+      >
         <header class="chat-header">
-          <button class="mobile-back-button" aria-label="Back to chats" @click="mobileChatOpen = false">←</button>
+          <button class="mobile-back-button" aria-label="Back to chats" @click="closeMobileChat">←</button>
           <div class="avatar">
             {{ avatarInitials(activeAvatarPerson) }}
             <img v-if="avatarUrl(activeAvatarPerson)" :key="avatarUrl(activeAvatarPerson)" :src="avatarUrl(activeAvatarPerson)" alt="" @error="hideFailedAvatar" />
