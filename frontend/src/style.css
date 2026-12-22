@@ -217,8 +217,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .avatar-file-input { display: none; }
 .profile-avatar-error { margin: -14px 14px 14px; color: #bd4759; font-size: 11px; line-height: 1.4; }
 .avatar { position: relative; overflow: hidden; width: 42px; height: 42px; flex: 0 0 auto; display: grid; place-items: center; border: 1px solid #e3ebef; border-radius: 50%; background: linear-gradient(145deg, #eef4f6, #e5eef2); color: #42667d; font-size: 13px; font-weight: 750; }
+.avatar.has-online-indicator { overflow: visible; }
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
-.avatar-online-dot { position: absolute; right: 0; bottom: 0; z-index: 1; width: 12px; height: 12px; border: 2px solid white; border-radius: 50%; background: #3c9b70; }
+.avatar-online-dot { position: absolute; right: -2px; bottom: -2px; z-index: 1; width: 12px; height: 12px; border: 2px solid white; border-radius: 50%; background: #3c9b70; }
 .avatar.muted { background: #f0f3f5; color: #71808d; }
 .section-heading { min-height: 18px; display: flex; align-items: center; justify-content: space-between; margin: 22px 18px 9px; color: #71808d; font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
 .section-heading small { color: #a0abb2; font-size: 8px; font-weight: 800; letter-spacing: 0.1em; }

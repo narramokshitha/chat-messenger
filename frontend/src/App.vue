@@ -2198,7 +2198,10 @@ function clearSearchHistory() {
               :aria-current="mobileChatOpen && activeConversation?.id === conversation.id ? 'true' : undefined"
               @click="openConversation(conversation)"
             >
-              <span class="avatar">
+              <span
+                class="avatar"
+                :class="{ 'has-online-indicator': conversation.other_member_online }"
+              >
                 {{ avatarInitials(conversationAvatar(conversation)) }}
                 <img
                   v-if="avatarUrl(conversationAvatar(conversation))"
