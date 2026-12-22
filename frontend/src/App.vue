@@ -678,15 +678,18 @@ async function startConversation(otherUser) {
 async function openConversation(conversation) {
   activeConversation.value = conversation
   scheduleOnOnline.value = false
-  await loadScheduledMessages(conversation.id)
-  connectCallSockets()
   mobileChatOpen.value = true
   chatError.value = ''
   activePresence.value = null
   presenceError.value = ''
-  void refreshConversationPresence(conversation.id)
-  await loadMessages(conversation.id)
-  connectSocket(conversation.id)
+  void loadScheduledMessages(conversation.id)
+  connectCallSockets()
+  await nextTick()
+  void (async () => {
+    void refreshConversationPresence(conversation.id)
+    await loadMessages(conversation.id)
+    connectSocket(conversation.id)
+  })()
 }
 
 function closeMobileChat() {
@@ -701,7 +704,6 @@ function startChatBackSwipe(event) {
   if (
     !mobileChatOpen.value
     || !window.matchMedia('(max-width: 760px)').matches
-    || event.pointerType === 'mouse'
     || event.clientX > 28
   ) return
 
@@ -2155,6 +2157,7 @@ function clearSearchHistory() {
           >
             <button
               class="conversation"
+              :aria-current="activeConversation?.id === conversation.id ? 'true' : undefined"
               @click="openConversation(conversation)"
             >
               <span class="avatar">
