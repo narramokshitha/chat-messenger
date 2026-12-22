@@ -1512,9 +1512,13 @@ async function sendMessage() {
   const isEditing = Boolean(editingMessageId.value)
   const conversationId = activeConversation.value.id
   const replyId = replyingTo.value?.id
+  const shouldScheduleForOnline = scheduleOnOnline.value
+    && Boolean(activePresence.value)
+    && !activePresence.value.is_online
+  if (scheduleOnOnline.value && !shouldScheduleForOnline) scheduleOnOnline.value = false
   sendingMessage.value = true
   try {
-    if (scheduleOnOnline.value) {
+    if (shouldScheduleForOnline) {
       const scheduled = await api('/api/scheduled-messages/', {
         method: 'POST',
         body: JSON.stringify({
@@ -1858,6 +1862,10 @@ watch(activeConversation, (conversation) => {
   } else {
     chatTheme.value = "classic"
   }
+})
+
+watch(activePresence, (presence) => {
+  if (!presence || presence.is_online) scheduleOnOnline.value = false
 })
 
 onBeforeUnmount(() => {
@@ -2471,7 +2479,7 @@ function clearSearchHistory() {
             type="button"
             class="schedule-send-button"
             :class="{ active: scheduleOnOnline }"
-            :disabled="editingMessageId || sendingMessage || audioRecording || audioRecordingPending || activePresence?.is_online"
+            :disabled="editingMessageId || sendingMessage || audioRecording || audioRecordingPending || !activePresence || activePresence.is_online"
             :aria-label="scheduleOnOnline ? 'Cancel send when online' : 'Schedule message until recipient is online'"
             :title="scheduleOnOnline ? 'Send when online is enabled' : 'Send when recipient is online'"
             @click="scheduleOnOnline = !scheduleOnOnline"
