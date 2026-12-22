@@ -1537,6 +1537,7 @@ async function sendMessage() {
     composerSelectionStart = 0
     composerSelectionEnd = 0
     emojiPickerOpen.value = false
+    composerInput.value?.focus({ preventScroll: true })
     if (replyingTo.value?.id === replyId) replyingTo.value = null
     if (shouldScheduleForOnline) scheduleOnOnline.value = false
   }
@@ -1919,6 +1920,13 @@ watch(activeConversation, (conversation) => {
 watch(messageText, () => {
   void nextTick(resizeComposer)
 })
+
+watch(
+  () => messages.value.at(-1)?.id,
+  () => {
+    void scrollToBottom()
+  },
+)
 
 watch(activePresence, (presence) => {
   if (!presence || presence.is_online) scheduleOnOnline.value = false
@@ -2536,14 +2544,14 @@ function clearSearchHistory() {
             rows="1"
             :placeholder="editingMessageId ? 'Edit your message' : replyingTo ? 'Write a reply' : 'Write a message'"
             autocomplete="off"
-            :disabled="audioRecording || audioRecordingPending || sendingMessage"
+            :disabled="audioRecording || audioRecordingPending"
             @input="handleComposerInput"
             @keydown="handleComposerKeydown"
             @click="rememberComposerSelection"
             @keyup="rememberComposerSelection"
             @select="rememberComposerSelection"
           ></textarea>
-          <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'">{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
+          <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'" @pointerdown.prevent>{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
           <button
             type="button"
             class="schedule-send-button"
