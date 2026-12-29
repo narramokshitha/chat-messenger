@@ -340,6 +340,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
     linear-gradient(180deg, #f9fbfa 0%, #f4f7f5 100%);
   scroll-behavior: smooth;
 }
+.message-date-divider { display: flex; align-items: center; gap: 12px; margin: 24px 0 14px; color: #78868e; font-size: 11px; font-weight: 650; }
+.message-date-divider:first-child { margin-top: 0; }
+.message-date-divider::before, .message-date-divider::after { height: 1px; flex: 1; background: #e2e8e5; content: ""; }
 .message-row { display: flex; margin: 12px 0; }
 .message-row.own { justify-content: flex-end; }
 .message-row:not(.group-start) { margin-top: 3px; }

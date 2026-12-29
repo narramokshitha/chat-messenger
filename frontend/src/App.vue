@@ -1797,6 +1797,37 @@ function isMessageGroupEnd(index) {
     || !areMessagesGrouped(messages.value[index], messages.value[index + 1])
 }
 
+function messageCalendarDate(timestamp) {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return null
+
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+}
+
+function isMessageDateStart(index) {
+  const currentDate = messageCalendarDate(messages.value[index]?.created_at)
+  if (!currentDate) return false
+  return index === 0 || currentDate !== messageCalendarDate(messages.value[index - 1]?.created_at)
+}
+
+function formatMessageDate(timestamp) {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+
+  const today = new Date()
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+
+  if (messageCalendarDate(date) === messageCalendarDate(today)) return 'Today'
+  if (messageCalendarDate(date) === messageCalendarDate(yesterday)) return 'Yesterday'
+
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(date)
+}
+
 function formatMessageTime(timestamp) {
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime())) return ''
@@ -2310,18 +2341,20 @@ function clearSearchHistory() {
             <p>Find someone by username and start a conversation.</p>
           </div>
 
-          <div
-            v-for="(message, index) in messages"
-            :key="message.id"
-            class="message-row"
-            :data-message-id="message.id"
-            :class="{
-              own: message.sender.id === user.id,
-              'group-start': isMessageGroupStart(index),
-              'group-end': isMessageGroupEnd(index),
-              'mobile-actions-open': mobileMessageToolbarId === message.id,
-            }"
-          >
+          <template v-for="(message, index) in messages" :key="message.id">
+            <div v-if="isMessageDateStart(index)" class="message-date-divider">
+              <time :datetime="message.created_at">{{ formatMessageDate(message.created_at) }}</time>
+            </div>
+            <div
+              class="message-row"
+              :data-message-id="message.id"
+              :class="{
+                own: message.sender.id === user.id,
+                'group-start': isMessageGroupStart(index),
+                'group-end': isMessageGroupEnd(index),
+                'mobile-actions-open': mobileMessageToolbarId === message.id,
+              }"
+            >
             <div
               class="message-bubble"
               :class="{
@@ -2425,6 +2458,7 @@ function clearSearchHistory() {
               @click.stop="toggleMobileMessageToolbar(message.id)"
             >{{ mobileMessageToolbarId === message.id ? '×' : '···' }}</button>
           </div>
+          </template>
           <div
             v-if="otherUserTyping"
             class="typing-row"
