@@ -37,6 +37,14 @@ class AudioAttachment(models.Model):
     duration_ms = models.PositiveIntegerField()
 
 
+class MessageAttachment(models.Model):
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name="attachments")
+    file_name = models.CharField(max_length=255)
+    mime_type = models.CharField(max_length=127)
+    file_size = models.PositiveIntegerField()
+    file_data = models.BinaryField()
+
+
 class MessageReaction(models.Model):
     message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name="reactions")
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="message_reactions")

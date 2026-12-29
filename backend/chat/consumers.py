@@ -1,10 +1,13 @@
 import json
 from datetime import timedelta
+
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 from django.utils import timezone
+
 from .models import AudioAttachment, CallSession, Conversation, Message, UserAvatar
 from .push_notifications import send_call_notifications, send_message_notifications
+from .serializers import MessageSerializer
 
 
 def avatar_updated_at(user):
@@ -231,6 +234,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     if reply_audio else None
                 ),
                 "audio_duration_ms": reply_audio["duration_ms"] if reply_audio else None,
+                "attachments": MessageSerializer.serialize_attachments(reply_to),
             } if reply_to else None,
             "reactions": [],
+            "attachments": [],
         }

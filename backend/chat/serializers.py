@@ -36,6 +36,7 @@ class MessageSerializer(serializers.ModelSerializer):
     reply_to = serializers.SerializerMethodField()
     audio_url = serializers.SerializerMethodField()
     audio_duration_ms = serializers.SerializerMethodField()
+    attachments = serializers.SerializerMethodField()
     reply_to_id = serializers.PrimaryKeyRelatedField(
         queryset=Message.objects.all(),
         source="reply_to",
@@ -59,6 +60,7 @@ class MessageSerializer(serializers.ModelSerializer):
             "reply_to_id",
             "audio_url",
             "audio_duration_ms",
+            "attachments",
         ]
         read_only_fields = ["id", "conversation", "sender", "created_at", "edited_at", "is_read", "reactions", "reply_to"]
 
@@ -84,6 +86,25 @@ class MessageSerializer(serializers.ModelSerializer):
         attachment = self.get_audio_attachment(obj)
         return attachment.duration_ms if attachment else None
 
+    @staticmethod
+    def serialize_attachments(message):
+        return [
+            {
+                "id": attachment.id,
+                "name": attachment.file_name,
+                "mime_type": attachment.mime_type,
+                "size": attachment.file_size,
+                "url": (
+                    f"/api/conversations/{message.conversation_id}/messages/"
+                    f"{message.pk}/attachments/{attachment.pk}/"
+                ),
+            }
+            for attachment in sorted(message.attachments.all(), key=lambda item: item.pk)
+        ]
+
+    def get_attachments(self, obj):
+        return self.serialize_attachments(obj)
+
     def get_reply_to(self, obj):
         if obj.reply_to is None:
             return None
@@ -101,6 +122,7 @@ class MessageSerializer(serializers.ModelSerializer):
                 if reply_audio else None
             ),
             "audio_duration_ms": reply_audio.duration_ms if reply_audio else None,
+            "attachments": self.serialize_attachments(obj.reply_to),
         }
 
     def get_reactions(self, obj):

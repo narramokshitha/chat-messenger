@@ -1,4 +1,4 @@
-# Chat Messenger
+# ChatSpace
 
 A full-stack real-time chat MVP built with Django REST Framework, Django Channels, SQLite, Vue 3, and Vite.
 
@@ -9,6 +9,7 @@ A full-stack real-time chat MVP built with Django REST Framework, Django Channel
 - User and conversation lists
 - Message history
 - Real-time WebSocket messaging
+- Camera, photo/video gallery, and file attachments
 - In-chat voice messages with recording and playback
 - Send-a-message-when-recipient-is-online scheduling
 - Installable PWA with opt-in background push notifications
@@ -64,7 +65,7 @@ print("VAPID_PUBLIC_KEY=" + encode(public_key))
 PY
 ```
 
-After configuration, signed-in users can enable notifications from the profile sidebar. Browsers will ask for notification permission. On iPhone and iPad, install ChatHub from Safari's **Add to Home Screen** action before enabling push notifications. Notification delivery also requires the backend to be deployed with the VAPID variables and migrations applied.
+After configuration, signed-in users can enable notifications from the profile sidebar. Browsers will ask for notification permission. On iPhone and iPad, install ChatSpace from Safari's **Add to Home Screen** action before enabling push notifications. Notification delivery also requires the backend to be deployed with the VAPID variables and migrations applied.
 
 ## Admin
 

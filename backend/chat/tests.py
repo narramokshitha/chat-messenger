@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from PIL import Image
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import User
@@ -13,9 +12,21 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import timezone
+from PIL import Image
 
 from .consumers import ChatConsumer
-from .models import AudioAttachment, CallSession, Conversation, Message, MessageReaction, PushSubscription, ScheduledMessage, UserAvatar, UserPresence
+from .models import (
+    AudioAttachment,
+    CallSession,
+    Conversation,
+    Message,
+    MessageAttachment,
+    MessageReaction,
+    PushSubscription,
+    ScheduledMessage,
+    UserAvatar,
+    UserPresence,
+)
 from .push_notifications import send_message_notifications
 
 
@@ -453,6 +464,102 @@ class MessageApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["content"], "Hello")
         self.assertEqual(response.json()[0]["sender"]["id"], sender.id)
+
+
+class MessageAttachmentApiTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="password")
+        self.bob = User.objects.create_user(username="bob", password="password")
+        self.eve = User.objects.create_user(username="eve", password="password")
+        self.conversation = Conversation.objects.create()
+        self.conversation.members.add(self.alice, self.bob)
+        self.alice_client = Client()
+        self.alice_client.force_login(self.alice)
+        self.bob_client = Client()
+        self.bob_client.force_login(self.bob)
+        self.eve_client = Client()
+        self.eve_client.force_login(self.eve)
+
+    def upload_attachments(self, uploads, client=None, **data):
+        return (client or self.alice_client).post(
+            f"/api/conversations/{self.conversation.pk}/attachments/",
+            data={"attachments": uploads, **data},
+            content_type=MULTIPART_CONTENT,
+        )
+
+    @patch("chat.views.send_message_notifications")
+    def test_member_can_send_view_and_download_attachments(self, mock_notify):
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (4, 3), "blue").save(image_buffer, format="PNG")
+        image_bytes = image_buffer.getvalue()
+        uploads = [
+            SimpleUploadedFile("photo.png", image_bytes, content_type="image/png"),
+            SimpleUploadedFile("notes.txt", b"hello", content_type="text/plain"),
+            SimpleUploadedFile("clip.webm", b"\x1a\x45\xdf\xa3video-data", content_type="video/webm"),
+        ]
+
+        response = self.upload_attachments(uploads, content="Look at these")
+
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+        self.assertEqual(payload["content"], "Look at these")
+        self.assertEqual(
+            [item["name"] for item in payload["attachments"]],
+            ["photo.png", "notes.txt", "clip.webm"],
+        )
+        self.assertEqual(payload["attachments"][0]["mime_type"], "image/png")
+        self.assertEqual(payload["attachments"][1]["mime_type"], "application/octet-stream")
+        self.assertEqual(payload["attachments"][2]["mime_type"], "video/webm")
+        self.assertEqual(MessageAttachment.objects.filter(message_id=payload["id"]).count(), 3)
+        mock_notify.assert_called_once_with(self.conversation.pk, self.alice.pk, "Look at these")
+
+        history = self.bob_client.get(f"/api/conversations/{self.conversation.pk}/messages/")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(len(history.json()[0]["attachments"]), 3)
+
+        image_response = self.bob_client.get(payload["attachments"][0]["url"])
+        self.assertEqual(image_response.status_code, 200)
+        self.assertEqual(image_response["Content-Type"], "image/png")
+        self.assertEqual(image_response["Content-Disposition"], "inline")
+        self.assertEqual(image_response["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(image_response.content, image_bytes)
+
+        file_response = self.bob_client.get(payload["attachments"][1]["url"])
+        self.assertEqual(file_response["Content-Type"], "application/octet-stream")
+        self.assertIn("attachment", file_response["Content-Disposition"])
+        self.assertEqual(file_response.content, b"hello")
+        video_response = self.bob_client.get(payload["attachments"][2]["url"])
+        self.assertEqual(video_response["Content-Type"], "video/webm")
+        self.assertEqual(video_response["Content-Disposition"], "inline")
+        self.assertEqual(self.eve_client.get(payload["attachments"][0]["url"]).status_code, 404)
+
+    def test_invalid_images_and_empty_uploads_are_rejected(self):
+        invalid_image = SimpleUploadedFile("broken.png", b"not an image", content_type="image/png")
+        invalid_response = self.upload_attachments([invalid_image])
+        self.assertEqual(invalid_response.status_code, 400)
+        self.assertFalse(Message.objects.filter(conversation=self.conversation).exists())
+
+        empty_response = self.upload_attachments([])
+        self.assertEqual(empty_response.status_code, 400)
+        self.assertFalse(Message.objects.filter(conversation=self.conversation).exists())
+
+    @patch("chat.views.send_message_notifications")
+    def test_attachment_only_message_and_attachment_count_limit(self, mock_notify):
+        response = self.upload_attachments([
+            SimpleUploadedFile("notes.txt", b"hello", content_type="text/plain"),
+        ])
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["content"], "")
+        mock_notify.assert_called_once_with(self.conversation.pk, self.alice.pk, "📎 Attachment")
+
+        too_many = [
+            SimpleUploadedFile(f"file-{index}.txt", b"x", content_type="text/plain")
+            for index in range(6)
+        ]
+        limited_response = self.upload_attachments(too_many)
+        self.assertEqual(limited_response.status_code, 400)
+        self.assertEqual(Message.objects.filter(conversation=self.conversation).count(), 1)
 
 
 class AudioMessageApiTests(TestCase):

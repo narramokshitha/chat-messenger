@@ -6,6 +6,9 @@ import VoiceMessagePlayer from './components/VoiceMessagePlayer.vue'
 const RAILWAY_WS_URL = "wss://accurate-harmony-production-56114fa0.up.railway.app"
 const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
 const MAX_AUDIO_RECORDING_MS = 2 * 60 * 1000
+const MAX_MESSAGE_ATTACHMENTS = 5
+const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024
+const MAX_ATTACHMENT_TOTAL_SIZE_BYTES = 25 * 1024 * 1024
 const MESSAGE_REPLY_SWIPE_THRESHOLD = 72
 const REACTION_EMOJIS = ["❤️", "👍", "😂", "🎉", "😮", "😢"]
 
@@ -71,6 +74,8 @@ const chatBackSwipeActive = ref(false)
 const chatBackSwipeOffset = ref(0)
 const mobileMessageToolbarId = ref(null)
 const messages = ref([])
+const selectedAttachments = ref([])
+const attachmentPickerOpen = ref(false)
 const swipeMessageId = ref(null)
 const swipeOffset = ref(0)
 const chatError = ref('')
@@ -88,8 +93,10 @@ const replyingTo = ref(null)
 const editingMessageId = ref(null)
 const deleteMessageTarget = ref(null)
 const reactionPickerMessageId = ref(null)
-const emojiPickerOpen = ref(false)
 const composerInput = ref(null)
+const cameraFileInput = ref(null)
+const mediaFileInput = ref(null)
+const generalFileInput = ref(null)
 const profileDialogOpen = ref(false)
 const profileUsername = ref('')
 const profileError = ref('')
@@ -107,8 +114,6 @@ const callMuted = ref(false)
 const callCameraOff = ref(false)
 const localVideo = ref(null)
 const remoteVideo = ref(null)
-let composerSelectionStart = 0
-let composerSelectionEnd = 0
 let refreshTimer = null
 let presenceTimer = null
 let typingTimer = null
@@ -198,7 +203,7 @@ async function refreshPushNotificationState() {
 }
 
 async function enablePushNotifications() {
-  if (!window.isSecureContext) throw new Error('Open ChatHub using HTTPS before enabling notifications.')
+  if (!window.isSecureContext) throw new Error('Open ChatSpace using HTTPS before enabling notifications.')
   if (!('serviceWorker' in navigator)) throw new Error('Push notifications require a supported browser with service-worker support.')
   if (!('PushManager' in window)) throw new Error('Push notifications are not supported by this mobile browser.')
   if (!('Notification' in window)) throw new Error('Notification permission is not supported by this mobile browser.')
@@ -209,7 +214,7 @@ async function enablePushNotifications() {
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent)
   const isInstalled = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone
   if (isIOS && !isInstalled) {
-    throw new Error('On iPhone or iPad, add ChatHub to your Home Screen before enabling notifications.')
+    throw new Error('On iPhone or iPad, add ChatSpace to your Home Screen before enabling notifications.')
   }
 
   let permission = Notification.permission
@@ -328,6 +333,8 @@ async function submitAuth() {
 
 async function logout() {
   cancelAudioRecording()
+  clearSelectedAttachments()
+  attachmentPickerOpen.value = false
   await api('/api/auth/logout/', { method: 'POST' })
   closeSocket()
   closeCallSockets()
@@ -673,6 +680,8 @@ async function startConversation(otherUser) {
 }
 
 async function openConversation(conversation) {
+  clearSelectedAttachments()
+  attachmentPickerOpen.value = false
   activeConversation.value = conversation
   scheduleOnOnline.value = false
   mobileChatOpen.value = true
@@ -682,10 +691,7 @@ async function openConversation(conversation) {
   void loadScheduledMessages(conversation.id)
   connectCallSockets()
   await nextTick()
-  composerSelectionStart = 0
-  composerSelectionEnd = 0
   resizeComposer()
-  composerInput.value?.setSelectionRange(0, 0)
   void (async () => {
     void refreshConversationPresence(conversation.id)
     await loadMessages(conversation.id)
@@ -695,6 +701,8 @@ async function openConversation(conversation) {
 
 function closeMobileChat() {
   if (callState.value) endCall('ended')
+  clearSelectedAttachments()
+  attachmentPickerOpen.value = false
   chatBackSwipe = null
   chatBackSwipeActive.value = false
   chatBackSwipeOffset.value = 0
@@ -1503,6 +1511,10 @@ function audioMessageUrl(message) {
   return `${API}${message.audio_url}`
 }
 
+function messageAttachmentUrl(attachment) {
+  return `${API}${attachment.url}`
+}
+
 async function cancelScheduledMessage(scheduledId) {
   try {
     await api(`/api/scheduled-messages/${scheduledId}/`, { method: 'DELETE' })
@@ -1515,25 +1527,36 @@ async function cancelScheduledMessage(scheduledId) {
 async function sendMessage() {
   const originalText = messageText.value
   const content = originalText.trim()
-  if (!content || !activeConversation.value || sendingMessage.value || audioRecording.value || audioRecordingPending.value) return
+  const hasAttachments = selectedAttachments.value.length > 0
+  if ((!content && !hasAttachments) || !activeConversation.value || sendingMessage.value || audioRecording.value || audioRecordingPending.value) return
 
   const isEditing = Boolean(editingMessageId.value)
   const conversationId = activeConversation.value.id
   const replyId = replyingTo.value?.id
   const originalReply = replyingTo.value
+  if (hasAttachments) {
+    if (isEditing) {
+      chatError.value = 'Attachments cannot be added while editing a message.'
+      return
+    }
+    attachmentPickerOpen.value = false
+    scheduleOnOnline.value = false
+    await sendMessageWithAttachments(conversationId, content, replyId)
+    return
+  }
+
   const shouldScheduleForOnline = scheduleOnOnline.value
     && Boolean(activePresence.value)
     && !activePresence.value.is_online
   if (scheduleOnOnline.value && !shouldScheduleForOnline) scheduleOnOnline.value = false
   if (!isEditing) {
     messageText.value = ''
-    composerSelectionStart = 0
-    composerSelectionEnd = 0
-    emojiPickerOpen.value = false
+    attachmentPickerOpen.value = false
     composerInput.value?.focus({ preventScroll: true })
     if (replyingTo.value?.id === replyId) replyingTo.value = null
     if (shouldScheduleForOnline) scheduleOnOnline.value = false
   }
+
   let sendAccepted = false
   sendingMessage.value = true
   try {
@@ -1583,9 +1606,6 @@ async function sendMessage() {
       && messageText.value.trim() === content
     ) {
       messageText.value = ''
-      composerSelectionStart = 0
-      composerSelectionEnd = 0
-      emojiPickerOpen.value = false
       if (replyingTo.value?.id === replyId) replyingTo.value = null
     }
     chatError.value = ''
@@ -1600,6 +1620,40 @@ async function sendMessage() {
     chatError.value = sendAccepted
       ? `Message sent, but couldn't refresh the conversation: ${error.message}`
       : `Couldn't ${isEditing ? 'update' : 'send'} message: ${error.message}`
+  } finally {
+    sendingMessage.value = false
+  }
+}
+
+async function sendMessageWithAttachments(conversationId, content, replyId) {
+  const attachmentsBeingSent = selectedAttachments.value
+  sendingMessage.value = true
+  chatError.value = ''
+  try {
+    const formData = new FormData()
+    formData.set('content', content)
+    if (replyId) formData.set('reply_to_id', String(replyId))
+    for (const attachment of attachmentsBeingSent) {
+      formData.append('attachments', attachment.file, attachment.file.name)
+    }
+
+    const message = await api(`/api/conversations/${conversationId}/attachments/`, {
+      method: 'POST',
+      body: formData,
+    })
+    recordConversationActivity(message)
+    if (activeConversation.value?.id === conversationId) {
+      if (!messages.value.some(existing => existing.id === message.id)) {
+        messages.value.push(message)
+      }
+      if (messageText.value.trim() === content) messageText.value = ''
+      if (replyingTo.value?.id === replyId) replyingTo.value = null
+      clearSelectedAttachments()
+      await scrollToBottom()
+      await markConversationRead(conversationId)
+    }
+  } catch (error) {
+    chatError.value = `Couldn't send attachments: ${error.message}`
   } finally {
     sendingMessage.value = false
   }
@@ -1656,6 +1710,7 @@ function editMessage(message) {
   editingMessageId.value = message.id
   replyingTo.value = null
   messageText.value = message.content
+  clearSelectedAttachments()
   messageMenuId.value = null
   nextTick(() => {
     composerInput.value?.focus()
@@ -1697,21 +1752,11 @@ function cancelComposerAction() {
   replyingTo.value = null
   editingMessageId.value = null
   messageText.value = ''
-  composerSelectionStart = 0
-  composerSelectionEnd = 0
-}
-
-function rememberComposerSelection(event) {
-  const input = event?.target || composerInput.value
-  if (!input) return
-
-  composerSelectionStart = input.selectionStart ?? messageText.value.length
-  composerSelectionEnd = input.selectionEnd ?? composerSelectionStart
+  clearSelectedAttachments()
 }
 
 function handleComposerInput(event) {
   resizeComposer(event.target)
-  rememberComposerSelection(event)
   sendTypingIndicator(event.target.value)
 }
 
@@ -1731,25 +1776,78 @@ function resizeComposer(textarea = composerInput.value) {
   textarea.style.overflowY = contentHeight > maxHeight ? 'auto' : 'hidden'
 }
 
-function toggleEmojiPicker() {
-  rememberComposerSelection()
+function toggleAttachmentPicker() {
   reactionPickerMessageId.value = null
-  emojiPickerOpen.value = !emojiPickerOpen.value
+  attachmentPickerOpen.value = !attachmentPickerOpen.value
 }
 
-async function insertEmoji(emoji) {
-  const start = Math.min(composerSelectionStart, messageText.value.length)
-  const end = Math.min(Math.max(composerSelectionEnd, start), messageText.value.length)
-  messageText.value = `${messageText.value.slice(0, start)}${emoji}${messageText.value.slice(end)}`
-  const cursor = start + emoji.length
-  composerSelectionStart = cursor
-  composerSelectionEnd = cursor
-  emojiPickerOpen.value = false
-  sendTypingIndicator(messageText.value)
+function chooseAttachmentSource(source) {
+  attachmentPickerOpen.value = false
+  const inputs = {
+    camera: cameraFileInput,
+    media: mediaFileInput,
+    files: generalFileInput,
+  }
+  inputs[source]?.value?.click()
+}
 
-  await nextTick()
-  composerInput.value?.focus()
-  composerInput.value?.setSelectionRange(cursor, cursor)
+function handleAttachmentSelection(event) {
+  const input = event.target
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!files.length) return
+
+  if (selectedAttachments.value.length + files.length > MAX_MESSAGE_ATTACHMENTS) {
+    chatError.value = 'Choose up to 5 attachments per message.'
+    return
+  }
+  if (files.some(file => !file.size || file.size > MAX_ATTACHMENT_SIZE_BYTES)) {
+    chatError.value = 'Each attachment must be larger than 0 bytes and no more than 10 MB.'
+    return
+  }
+  const totalSize = [
+    ...selectedAttachments.value.map(attachment => attachment.file.size),
+    ...files.map(file => file.size),
+  ].reduce((total, size) => total + size, 0)
+  if (totalSize > MAX_ATTACHMENT_TOTAL_SIZE_BYTES) {
+    chatError.value = 'Attachments must total 25 MB or less.'
+    return
+  }
+
+  selectedAttachments.value = [
+    ...selectedAttachments.value,
+    ...files.map(file => {
+      const previewUrl = URL.createObjectURL(file)
+      return { id: previewUrl, file, previewUrl }
+    }),
+  ]
+  scheduleOnOnline.value = false
+  chatError.value = ''
+}
+
+function removeSelectedAttachment(attachmentId) {
+  const attachment = selectedAttachments.value.find(item => item.id === attachmentId)
+  if (attachment) URL.revokeObjectURL(attachment.previewUrl)
+  selectedAttachments.value = selectedAttachments.value.filter(item => item.id !== attachmentId)
+}
+
+function clearSelectedAttachments() {
+  selectedAttachments.value.forEach(attachment => URL.revokeObjectURL(attachment.previewUrl))
+  selectedAttachments.value = []
+}
+
+function isPreviewableImage(mimeType) {
+  return ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mimeType)
+}
+
+function isPreviewableVideo(mimeType) {
+  return ['video/mp4', 'video/webm', 'video/quicktime'].includes(mimeType)
+}
+
+function formatAttachmentSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 async function scrollToBottom() {
@@ -1839,7 +1937,7 @@ function formatMessageTime(timestamp) {
 }
 
 function toggleReactionPicker(messageId) {
-  emojiPickerOpen.value = false
+  attachmentPickerOpen.value = false
   reactionPickerMessageId.value = reactionPickerMessageId.value === messageId ? null : messageId
 }
 
@@ -1895,7 +1993,7 @@ watch(activeConversation, (conversation) => {
     cancelAudioRecording()
   }
   reactionPickerMessageId.value = null
-  emojiPickerOpen.value = false
+  attachmentPickerOpen.value = false
   messageMenuId.value = null
   mobileMessageToolbarId.value = null
   activePresence.value = null
@@ -1906,7 +2004,7 @@ watch(activeConversation, (conversation) => {
     messageText.value = ''
   }
   if (conversation) {
-    document.title = `${conversationName(conversation)} — Chat Messenger`
+    document.title = `${conversationName(conversation)} — ChatSpace`
   }
 })
 
@@ -1929,6 +2027,7 @@ onBeforeUnmount(() => {
   endCall('ended')
   stopRingtone()
   cancelAudioRecording()
+  clearSelectedAttachments()
   clearTimeout(userSearchTimer)
   closeSocket()
   closeCallSockets()
@@ -2029,7 +2128,7 @@ function clearSearchHistory() {
       <div class="auth-brand-panel">
         <div class="auth-brand-lockup">
           <span class="brand-mark">C</span>
-          <strong>Chat Messenger</strong>
+          <strong>ChatSpace</strong>
         </div>
         <div class="auth-brand-copy">
           <span class="auth-eyebrow">A QUIETER KIND OF MESSAGING</span>
@@ -2045,7 +2144,7 @@ function clearSearchHistory() {
       <div class="auth-form-panel">
         <div class="auth-form-brand">
           <span class="brand-mark small">C</span>
-          <strong>Chat Messenger</strong>
+          <strong>ChatSpace</strong>
         </div>
         <div class="auth-form-heading">
           <span class="auth-eyebrow">{{ authMode === 'login' ? 'WELCOME BACK' : 'GET STARTED' }}</span>
@@ -2072,7 +2171,7 @@ function clearSearchHistory() {
         <header class="sidebar-header">
           <div class="brand-lockup">
             <span class="brand-mark small">C</span>
-            <span class="brand-copy"><strong>Chatspace</strong><small>YOUR PRIVATE CORNER</small></span>
+            <span class="brand-copy"><strong>ChatSpace</strong><small>YOUR PRIVATE CORNER</small></span>
           </div>
           <button class="logout-button" type="button" @click="logout">Log out</button>
         </header>
@@ -2252,7 +2351,7 @@ function clearSearchHistory() {
               <span class="conversation-copy">
                 <strong>{{ conversationName(conversation) }}</strong>
                 <span class="conversation-preview">
-                  <small>{{ conversation.messages.at(-1)?.content || (conversation.messages.at(-1)?.audio_url ? '🎙️ Voice message' : 'Start a conversation') }}</small>
+                  <small>{{ conversation.messages.at(-1)?.content || (conversation.messages.at(-1)?.audio_url ? '🎙️ Voice message' : conversation.messages.at(-1)?.attachments?.length ? '📎 Attachment' : 'Start a conversation') }}</small>
                   <span
                     v-if="conversation.unread_count"
                     class="unread-badge"
@@ -2337,7 +2436,7 @@ function clearSearchHistory() {
           <p v-if="chatError" class="chat-error" role="alert">{{ chatError }}</p>
           <div v-if="!activeConversation" class="empty-state">
             <div class="brand-mark">C</div>
-            <h2>Welcome to Chatspace</h2>
+            <h2>Welcome to ChatSpace</h2>
             <p>Find someone by username and start a conversation.</p>
           </div>
 
@@ -2374,7 +2473,7 @@ function clearSearchHistory() {
               >{{ displayName(message.sender) }}</small>
               <div v-if="message.reply_to" class="reply-preview">
                 <strong>{{ displayName(message.reply_to.sender) }}</strong>
-                <span>{{ message.reply_to.content || (message.reply_to.audio_url ? '🎙️ Voice message' : '') }}</span>
+                <span>{{ message.reply_to.content || (message.reply_to.audio_url ? '🎙️ Voice message' : message.reply_to.attachments?.length ? '📎 Attachment' : '') }}</span>
               </div>
               <VoiceMessagePlayer
                 v-if="message.audio_url"
@@ -2382,6 +2481,43 @@ function clearSearchHistory() {
                 :src="audioMessageUrl(message)"
                 :label="`voice message from ${displayName(message.sender)}`"
               />
+              <div v-if="message.attachments?.length" class="message-attachments">
+                <div
+                  v-for="attachment in message.attachments"
+                  :key="attachment.id"
+                  class="message-attachment"
+                >
+                  <a
+                    v-if="isPreviewableImage(attachment.mime_type)"
+                    class="message-image-link"
+                    :href="messageAttachmentUrl(attachment)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <img :src="messageAttachmentUrl(attachment)" :alt="attachment.name" loading="lazy" />
+                  </a>
+                  <video
+                    v-else-if="isPreviewableVideo(attachment.mime_type)"
+                    :src="messageAttachmentUrl(attachment)"
+                    :aria-label="attachment.name"
+                    controls
+                    playsinline
+                    preload="metadata"
+                  ></video>
+                  <a
+                    v-else
+                    class="message-file-link"
+                    :href="messageAttachmentUrl(attachment)"
+                    :download="attachment.name"
+                  >
+                    <span class="message-file-icon" aria-hidden="true">↧</span>
+                    <span class="message-file-copy">
+                      <strong>{{ attachment.name }}</strong>
+                      <small>{{ formatAttachmentSize(attachment.size) }}</small>
+                    </span>
+                  </a>
+                </div>
+              </div>
               <p v-if="message.content">{{ message.content }}</p>
               <div v-if="message.reactions?.length" class="message-reactions">
                 <button
@@ -2457,7 +2593,7 @@ function clearSearchHistory() {
               :aria-expanded="mobileMessageToolbarId === message.id"
               @click.stop="toggleMobileMessageToolbar(message.id)"
             >{{ mobileMessageToolbarId === message.id ? '×' : '···' }}</button>
-          </div>
+            </div>
           </template>
           <div
             v-if="otherUserTyping"
@@ -2479,7 +2615,7 @@ function clearSearchHistory() {
                 : editingMessageId
                   ? 'Editing message'
                   : `Replying to ${displayName(replyingTo.sender)}` }}</strong>
-              <small v-if="replyingTo">{{ replyingTo.content || (replyingTo.audio_url ? '🎙️ Voice message' : '') }}</small>
+              <small v-if="replyingTo">{{ replyingTo.content || (replyingTo.audio_url ? '🎙️ Voice message' : replyingTo.attachments?.length ? '📎 Attachment' : '') }}</small>
               <small v-if="scheduleOnOnline && !replyingTo">The message stays pending until the recipient comes online.</small>
             </span>
             <button
@@ -2510,17 +2646,52 @@ function clearSearchHistory() {
               <span aria-label="Cancel scheduled message">×</span>
             </button>
           </div>
-          <div class="composer-emoji">
+          <div class="composer-attachment">
             <button
               type="button"
-              class="emoji-toggle"
-              aria-label="Open emoji picker"
-              :aria-expanded="emojiPickerOpen"
-              :disabled="audioRecording || audioRecordingPending || sendingMessage"
-              @click="toggleEmojiPicker"
-            >😊</button>
-            <div v-if="emojiPickerOpen" class="emoji-picker-panel" role="dialog" aria-label="Insert an emoji">
-              <EmojiPicker @select="insertEmoji" />
+              class="attachment-toggle"
+              aria-label="Add photos, videos, or files"
+              aria-haspopup="menu"
+              :aria-expanded="attachmentPickerOpen"
+              :disabled="editingMessageId || audioRecording || audioRecordingPending || sendingMessage"
+              @click="toggleAttachmentPicker"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
+                <circle cx="12" cy="13" r="3.5" />
+              </svg>
+            </button>
+            <div v-if="attachmentPickerOpen" class="attachment-picker-panel" role="menu" aria-label="Add an attachment">
+              <button type="button" role="menuitem" @click="chooseAttachmentSource('camera')">Take a photo</button>
+              <button type="button" role="menuitem" @click="chooseAttachmentSource('media')">Photos &amp; videos</button>
+              <button type="button" role="menuitem" @click="chooseAttachmentSource('files')">Browse files</button>
+            </div>
+            <input ref="cameraFileInput" class="attachment-input" type="file" accept="image/*" capture="environment" @change="handleAttachmentSelection" />
+            <input ref="mediaFileInput" class="attachment-input" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" multiple @change="handleAttachmentSelection" />
+            <input ref="generalFileInput" class="attachment-input" type="file" multiple @change="handleAttachmentSelection" />
+          </div>
+          <div v-if="selectedAttachments.length" class="selected-attachments" aria-label="Attachments to send">
+            <div v-for="attachment in selectedAttachments" :key="attachment.id" class="selected-attachment">
+              <img
+                v-if="isPreviewableImage(attachment.file.type)"
+                :src="attachment.previewUrl"
+                :alt="attachment.file.name"
+              />
+              <video
+                v-else-if="isPreviewableVideo(attachment.file.type)"
+                :src="attachment.previewUrl"
+                :aria-label="attachment.file.name"
+                muted
+                preload="metadata"
+              ></video>
+              <span v-else class="selected-file-icon" aria-hidden="true">↧</span>
+              <span class="selected-attachment-name" :title="attachment.file.name">{{ attachment.file.name }}</span>
+              <button
+                type="button"
+                :aria-label="`Remove ${attachment.file.name}`"
+                :disabled="sendingMessage"
+                @click="removeSelectedAttachment(attachment.id)"
+              >×</button>
             </div>
           </div>
           <textarea
@@ -2532,16 +2703,13 @@ function clearSearchHistory() {
             :disabled="audioRecording || audioRecordingPending"
             @input="handleComposerInput"
             @keydown="handleComposerKeydown"
-            @click="rememberComposerSelection"
-            @keyup="rememberComposerSelection"
-            @select="rememberComposerSelection"
           ></textarea>
           <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'" @pointerdown.prevent>{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
           <button
             type="button"
             class="schedule-send-button"
             :class="{ active: scheduleOnOnline }"
-            :disabled="editingMessageId || sendingMessage || audioRecording || audioRecordingPending || !activePresence || activePresence.is_online"
+            :disabled="editingMessageId || selectedAttachments.length || sendingMessage || audioRecording || audioRecordingPending || !activePresence || activePresence.is_online"
             :aria-label="scheduleOnOnline ? 'Cancel send when online' : 'Schedule message until recipient is online'"
             :title="scheduleOnOnline ? 'Send when online is enabled' : 'Send when recipient is online'"
             @click="scheduleOnOnline = !scheduleOnOnline"
@@ -2555,7 +2723,7 @@ function clearSearchHistory() {
             type="button"
             class="audio-record-button"
             :class="{ recording: audioRecording }"
-            :disabled="sendingMessage || audioRecordingPending"
+            :disabled="sendingMessage || audioRecordingPending || selectedAttachments.length"
             :aria-label="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
             :title="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
             @click="toggleAudioRecording"

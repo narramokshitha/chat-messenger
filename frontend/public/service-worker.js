@@ -7,7 +7,7 @@ self.addEventListener('push', event => {
   }
 
   event.waitUntil((async () => {
-    await self.registration.showNotification(payload.title || 'Chat Messenger', {
+    await self.registration.showNotification(payload.title || 'ChatSpace', {
       body: payload.body || 'You have a new message.',
       icon: '/favicon.svg',
       badge: '/favicon.svg',

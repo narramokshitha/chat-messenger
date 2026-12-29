@@ -1,6 +1,6 @@
 {
-  "name": "Chat Messenger",
-  "short_name": "ChatHub",
+  "name": "ChatSpace",
+  "short_name": "ChatSpace",
   "description": "Private conversations, thoughtfully simple.",
   "start_url": "/",
   "scope": "/",

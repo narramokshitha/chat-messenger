@@ -381,6 +381,18 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .message-row.own .reply-preview strong, .message-row.own .reply-preview span { color: rgba(255, 255, 255, 0.9); }
 .message-meta { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px; color: #88959e; font-size: 9.5px; font-weight: 650; letter-spacing: 0.01em; }
 .message-row.own .message-meta { color: rgba(255, 255, 255, 0.72); }
+.message-attachments { display: grid; gap: 8px; margin-top: 8px; }
+.message-image-link { display: block; overflow: hidden; border-radius: 12px; }
+.message-image-link img { display: block; max-width: min(100%, 340px); max-height: 340px; object-fit: contain; }
+.message-attachment video { display: block; width: min(340px, 100%); max-height: 340px; border-radius: 12px; background: #18232b; }
+.message-file-link { display: flex; align-items: center; gap: 10px; max-width: 320px; border: 1px solid #e1e7ea; border-radius: 12px; padding: 10px 12px; background: rgba(255, 255, 255, 0.82); color: #42667d; text-decoration: none; }
+.message-row.own .message-file-link { border-color: rgba(255, 255, 255, 0.24); background: rgba(255, 255, 255, 0.12); color: white; }
+.message-file-icon { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 10px; background: rgba(66, 102, 125, 0.1); font-size: 18px; }
+.message-row.own .message-file-icon { background: rgba(255, 255, 255, 0.16); }
+.message-file-copy { min-width: 0; display: grid; gap: 3px; }
+.message-file-copy strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.message-file-copy small { color: #84919a; font-size: 10px; }
+.message-row.own .message-file-copy small { color: rgba(255, 255, 255, 0.72); }
 .message-status { font-weight: 700; }
 .message-edited { font-style: italic; }
 .message-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
@@ -419,8 +431,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   background: white;
   box-shadow: 0 14px 36px rgba(28, 42, 54, 0.14);
 }
-.reaction-picker emoji-picker,
-.emoji-picker-panel emoji-picker {
+.reaction-picker emoji-picker {
   display: block;
   width: 100%;
   height: 100%;
@@ -467,22 +478,35 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
 .composer-context small { overflow: hidden; color: #73818c; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .composer-context button { flex: 0 0 auto; width: 25px; height: 25px; border: 0; border-radius: 50%; background: transparent; color: #64737e; font-size: 18px; }
 .composer-context button:hover { background: rgba(66, 102, 125, 0.1); }
-.composer-emoji { position: relative; }
-.emoji-toggle { width: 42px; height: 46px; border: 1px solid transparent; border-radius: 13px; background: transparent; color: var(--chat-accent); font-size: 22px; }
-.emoji-toggle:hover, .emoji-toggle:focus-visible { border-color: var(--chat-accent-soft); background: var(--chat-accent-soft); }
-.emoji-picker-panel {
+.composer-attachment { position: relative; }
+.attachment-toggle { display: grid; width: 42px; height: 46px; place-items: center; border: 1px solid transparent; border-radius: 13px; background: transparent; color: var(--chat-accent); }
+.attachment-toggle svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.attachment-toggle:hover:not(:disabled), .attachment-toggle:focus-visible { border-color: var(--chat-accent-soft); background: var(--chat-accent-soft); }
+.attachment-toggle:disabled { cursor: not-allowed; opacity: 0.55; }
+.attachment-input { display: none; }
+.attachment-picker-panel {
   position: absolute;
-  z-index: 5;
+  z-index: 8;
   bottom: calc(100% + 10px);
   left: 0;
-  width: min(340px, calc(100vw - 32px));
-  height: min(390px, calc(var(--visual-viewport-height, 100vh) - 48px));
-  padding: 4px;
+  display: grid;
+  width: min(220px, calc(100vw - 32px));
+  gap: 3px;
+  padding: 7px;
   border: 1px solid #e1e7ea;
-  border-radius: 16px;
+  border-radius: 14px;
   background: white;
   box-shadow: 0 14px 36px rgba(28, 42, 54, 0.14);
 }
+.attachment-picker-panel button { border: 0; border-radius: 9px; padding: 10px 11px; background: transparent; color: #40535f; font-size: 12px; text-align: left; }
+.attachment-picker-panel button:hover, .attachment-picker-panel button:focus-visible { background: var(--chat-accent-soft); color: var(--chat-accent); }
+.selected-attachments { grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; }
+.selected-attachment { position: relative; display: grid; width: 92px; flex: 0 0 92px; gap: 4px; overflow: hidden; border: 1px solid #e1e7ea; border-radius: 11px; padding: 5px; background: #f7f9f8; }
+.selected-attachment img, .selected-attachment video { display: block; width: 80px; height: 58px; border-radius: 7px; background: #e8edef; object-fit: cover; }
+.selected-file-icon { display: grid; width: 80px; height: 58px; place-items: center; border-radius: 7px; background: #e8edef; color: var(--chat-accent); font-size: 23px; }
+.selected-attachment-name { overflow: hidden; padding-right: 17px; color: #566671; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.selected-attachment > button { position: absolute; top: 8px; right: 8px; display: grid; width: 20px; height: 20px; place-items: center; border: 0; border-radius: 50%; padding: 0; background: rgba(30, 43, 52, 0.78); color: white; font-size: 15px; line-height: 1; }
+.selected-attachment > button:disabled { cursor: wait; opacity: 0.55; }
 .composer textarea { width: 100%; min-height: 46px; max-height: 140px; resize: none; overflow-y: hidden; border: 0; border-radius: 8px; padding: 12px; outline: none; background: #fff; color: #30424f; font-size: 13px; line-height: 22px; }
 .composer textarea::placeholder { color: #8c99a2; }
 .composer textarea:focus { box-shadow: none; }
@@ -659,7 +683,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(66, 102, 125
   .composer > button { width: 44px; height: 44px; }
   .composer > .audio-record-button { width: 38px; height: 40px; }
   .schedule-send-button { width: 38px; height: 40px; }
-  .emoji-toggle { width: 40px; height: 44px; }
+  .attachment-toggle { width: 40px; height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) and (max-width: 760px) {

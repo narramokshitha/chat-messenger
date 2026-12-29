@@ -16,6 +16,7 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path
+
 from chat import views
 
 urlpatterns = [
@@ -44,7 +45,9 @@ urlpatterns = [
     path("api/conversations/<int:conversation_pk>/presence/", views.conversation_presence),
     path("api/conversations/<int:pk>/", views.ConversationViewSet.as_view({"get": "retrieve", "delete": "destroy"})),
     path("api/conversations/<int:conversation_pk>/audio/", views.send_audio_message),
+    path("api/conversations/<int:conversation_pk>/attachments/", views.send_message_attachments),
     path("api/conversations/<int:conversation_pk>/messages/<int:pk>/audio/", views.get_audio_message),
+    path("api/conversations/<int:conversation_pk>/messages/<int:pk>/attachments/<int:attachment_pk>/", views.get_message_attachment),
     path("api/conversations/<int:conversation_pk>/messages/read/", views.MessageViewSet.as_view({"post": "mark_read"})),
     path("api/conversations/<int:conversation_pk>/messages/<int:pk>/", views.MessageViewSet.as_view({"patch": "partial_update", "delete": "destroy"})),
     path("api/conversations/<int:conversation_pk>/messages/<int:pk>/hide/", views.MessageViewSet.as_view({"post": "hide"})),

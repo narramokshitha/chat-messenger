@@ -2,23 +2,25 @@ import io
 import re
 import warnings
 from datetime import timedelta
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 import emoji as emoji_utils
-from PIL import Image, ImageOps, UnidentifiedImageError
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Max, Prefetch
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.http import content_disposition_header
+from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework import viewsets
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -31,6 +33,7 @@ from .models import (
     Conversation,
     ConversationReadState,
     Message,
+    MessageAttachment,
     MessageReaction,
     PushSubscription,
     ScheduledMessage,
@@ -39,6 +42,65 @@ from .models import (
 )
 from .push_notifications import send_call_notifications, send_message_notifications
 from .serializers import ConversationSerializer, MessageSerializer, UserSerializer
+
+MAX_MESSAGE_ATTACHMENT_SIZE = 10 * 1024 * 1024
+MAX_MESSAGE_ATTACHMENTS = 5
+MAX_MESSAGE_ATTACHMENT_TOTAL_SIZE = 25 * 1024 * 1024
+IMAGE_ATTACHMENT_FORMATS = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+}
+IMAGE_ATTACHMENT_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+VIDEO_ATTACHMENT_EXTENSIONS = {".mp4", ".m4v", ".mov", ".webm"}
+
+
+def validate_message_attachment(upload):
+    if upload.size == 0:
+        raise ValidationError({"attachments": "Attachments must not be empty."})
+    if upload.size > MAX_MESSAGE_ATTACHMENT_SIZE:
+        raise ValidationError({"attachments": "Each attachment must be 10 MB or smaller."})
+
+    file_name = PurePosixPath(upload.name.replace("\\", "/")).name
+    file_name = "".join(character for character in file_name if character.isprintable()).strip()
+    file_name = file_name[:255] or "attachment"
+    extension = PurePosixPath(file_name).suffix.lower()
+    data = bytes(upload.read())
+    image_header = data.startswith((
+        b"\xff\xd8\xff",
+        b"\x89PNG\r\n\x1a\n",
+        b"GIF87a",
+        b"GIF89a",
+    )) or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+
+    if extension in IMAGE_ATTACHMENT_EXTENSIONS or image_header:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                image = Image.open(io.BytesIO(data))
+                mime_type = IMAGE_ATTACHMENT_FORMATS.get(image.format)
+                if mime_type is None:
+                    raise ValidationError({"attachments": "Use a JPEG, PNG, WebP, or GIF image."})
+                if image.width * image.height > 20_000_000:
+                    raise ValidationError({"attachments": "Images must be 20 megapixels or smaller."})
+                image.verify()
+        except ValidationError:
+            raise
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise ValidationError({"attachments": "The selected image is invalid."}) from None
+        return file_name, mime_type, data
+
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        mime_type = "video/webm"
+    elif len(data) >= 8 and data[4:8] == b"ftyp":
+        mime_type = "video/mp4"
+    elif extension in VIDEO_ATTACHMENT_EXTENSIONS or (upload.content_type or "").lower().startswith("video/"):
+        raise ValidationError({"attachments": "Use a valid MP4 or WebM video."})
+    else:
+        mime_type = "application/octet-stream"
+
+    return file_name, mime_type, data
 
 
 def deliver_scheduled_messages_for(recipient):
@@ -91,6 +153,8 @@ def visible_messages_prefetch(user):
                 "reply_to__hidden_by",
                 Prefetch("audio", queryset=AudioAttachment.objects.defer("audio_data")),
                 Prefetch("reply_to__audio", queryset=AudioAttachment.objects.defer("audio_data")),
+                Prefetch("attachments", queryset=MessageAttachment.objects.defer("file_data")),
+                Prefetch("reply_to__attachments", queryset=MessageAttachment.objects.defer("file_data")),
             )
         ),
         to_attr="_visible_messages",
@@ -644,6 +708,8 @@ class MessageViewSet(viewsets.ModelViewSet):
                 "reply_to__hidden_by",
                 Prefetch("audio", queryset=AudioAttachment.objects.defer("audio_data")),
                 Prefetch("reply_to__audio", queryset=AudioAttachment.objects.defer("audio_data")),
+                Prefetch("attachments", queryset=MessageAttachment.objects.defer("file_data")),
+                Prefetch("reply_to__attachments", queryset=MessageAttachment.objects.defer("file_data")),
             )
         )
 
@@ -719,6 +785,8 @@ def search_messages(request):
             "reply_to__hidden_by",
             Prefetch("audio", queryset=AudioAttachment.objects.defer("audio_data")),
             Prefetch("reply_to__audio", queryset=AudioAttachment.objects.defer("audio_data")),
+            Prefetch("attachments", queryset=MessageAttachment.objects.defer("file_data")),
+            Prefetch("reply_to__attachments", queryset=MessageAttachment.objects.defer("file_data")),
         )
         .order_by("-created_at")[:20]
     )
@@ -787,6 +855,86 @@ def send_audio_message(request, conversation_pk):
     )
     send_message_notifications(conversation.pk, request.user.pk, "🎙️ Voice message")
     return Response(payload, status=201)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def send_message_attachments(request, conversation_pk):
+    conversation = get_object_or_404(
+        Conversation.objects.filter(members=request.user),
+        pk=conversation_pk,
+    )
+    uploads = request.FILES.getlist("attachments")
+    if not uploads:
+        raise ValidationError({"attachments": "Choose at least one attachment."})
+    if len(uploads) > MAX_MESSAGE_ATTACHMENTS:
+        raise ValidationError({"attachments": "Send up to 5 attachments at a time."})
+    if sum(upload.size for upload in uploads) > MAX_MESSAGE_ATTACHMENT_TOTAL_SIZE:
+        raise ValidationError({"attachments": "Attachments must total 25 MB or less."})
+
+    reply_to = None
+    reply_to_id = request.data.get("reply_to_id")
+    if reply_to_id:
+        reply_to = get_object_or_404(
+            Message.objects.filter(conversation=conversation).exclude(hidden_by=request.user),
+            pk=reply_to_id,
+        )
+
+    validated_uploads = [validate_message_attachment(upload) for upload in uploads]
+    content = request.data.get("content", "")
+    if not isinstance(content, str):
+        raise ValidationError({"content": "Message captions must be text."})
+    content = content.strip()
+    with transaction.atomic():
+        message = Message.objects.create(
+            conversation=conversation,
+            sender=request.user,
+            content=content,
+            reply_to=reply_to,
+        )
+        MessageAttachment.objects.bulk_create([
+            MessageAttachment(
+                message=message,
+                file_name=file_name,
+                mime_type=mime_type,
+                file_size=len(data),
+                file_data=data,
+            )
+            for file_name, mime_type, data in validated_uploads
+        ])
+
+    payload = MessageSerializer(message, context={"request": request}).data
+    async_to_sync(get_channel_layer().group_send)(
+        f"chat_{conversation.pk}",
+        {"type": "chat.message", "message": payload},
+    )
+    send_message_notifications(
+        conversation.pk,
+        request.user.pk,
+        content or "📎 Attachment",
+    )
+    return Response(payload, status=201)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def get_message_attachment(request, conversation_pk, pk, attachment_pk):
+    attachment = get_object_or_404(
+        MessageAttachment.objects.filter(
+            message_id=pk,
+            message__conversation_id=conversation_pk,
+            message__conversation__members=request.user,
+        ).exclude(message__hidden_by=request.user),
+        pk=attachment_pk,
+    )
+    response = HttpResponse(bytes(attachment.file_data), content_type=attachment.mime_type)
+    if attachment.mime_type.startswith(("image/", "video/")):
+        response["Content-Disposition"] = "inline"
+    else:
+        response["Content-Disposition"] = content_disposition_header(True, attachment.file_name)
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 @api_view(["GET"])

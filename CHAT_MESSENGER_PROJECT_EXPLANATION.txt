@@ -1,15 +1,16 @@
-CHAT MESSENGER - PROJECT EXPLANATION
+CHATSPACE - PROJECT EXPLANATION
 ====================================
 
 1. PROJECT OVERVIEW
 
-Chat Messenger is a real-time full-stack chat application.
+ChatSpace is a real-time full-stack chat application.
 
 Users can:
 - Register and log in
 - Search users by username
 - Start direct conversations
 - Send text and emoji messages
+- Send photos, videos, and files from the camera, gallery, or file picker
 - Reply to messages
 - Edit, hide, and delete messages
 - React to messages
@@ -329,6 +330,18 @@ Playback:
 
 Audio is stored separately to keep message-history queries lightweight.
 
+MEDIA AND FILE ATTACHMENTS
+
+1. The composer offers camera capture, a photo/video picker, and a file picker.
+2. The frontend previews selected files and allows up to five attachments per message.
+3. Each attachment is limited to 10 MB, with a 25 MB total per message.
+4. The frontend sends caption, reply target, and files as multipart/form-data to:
+   POST /api/conversations/{conversationId}/attachments/
+5. Django validates image contents and supported video headers, then stores attachment metadata and binary data.
+6. Django creates the message and attachments transactionally, then broadcasts the serialized message over Channels.
+7. Conversation members can retrieve each attachment through an authenticated endpoint.
+8. Raster images and supported videos are displayed inline; other files download as application/octet-stream.
+
 
 15. PUSH NOTIFICATION FLOW
 
@@ -442,8 +455,9 @@ Any event sent to this room is distributed to all connected members.
 Main models:
 - User: Django built-in account model
 - Conversation: Direct chat between members
-- Message: Text or voice message record
+- Message: Text, voice, or media/file message record
 - AudioAttachment: Audio binary and metadata
+- MessageAttachment: Media/file binary and metadata
 - MessageReaction: Emoji reaction
 - ConversationReadState: Last-read message
 - UserPresence: Last seen time
@@ -462,10 +476,9 @@ Conversation
   | one-to-many
   v
 Message
+  |-- optional one-to-one --> AudioAttachment
   |
-  | optional one-to-one
-  v
-AudioAttachment
+  |-- one-to-many ---------> MessageAttachment
 
 Other relationships:
 - Message.reply_to -> Message
