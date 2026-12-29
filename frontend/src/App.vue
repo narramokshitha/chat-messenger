@@ -87,6 +87,10 @@ const audioRecordingPending = ref(false)
 const recordingSeconds = ref(0)
 const socket = ref(null)
 const messagesElement = ref(null)
+const photoCameraOpen = ref(false)
+const photoCameraPending = ref(false)
+const cameraReady = ref(false)
+const cameraPreview = ref(null)
 const openMenuId = ref(null)
 const messageMenuId = ref(null)
 const replyingTo = ref(null)
@@ -94,7 +98,6 @@ const editingMessageId = ref(null)
 const deleteMessageTarget = ref(null)
 const reactionPickerMessageId = ref(null)
 const composerInput = ref(null)
-const cameraFileInput = ref(null)
 const mediaFileInput = ref(null)
 const generalFileInput = ref(null)
 const profileDialogOpen = ref(false)
@@ -123,6 +126,8 @@ let userSearchRequestId = 0
 let userSearchTimer = null
 let mediaRecorder = null
 let mediaStream = null
+let photoCameraStream = null
+let photoCameraConversationId = null
 let audioChunks = []
 let audioRecordingTimer = null
 let audioRecordingStartedAt = 0
@@ -333,6 +338,7 @@ async function submitAuth() {
 
 async function logout() {
   cancelAudioRecording()
+  closePhotoCamera()
   clearSelectedAttachments()
   attachmentPickerOpen.value = false
   await api('/api/auth/logout/', { method: 'POST' })
@@ -701,6 +707,7 @@ async function openConversation(conversation) {
 
 function closeMobileChat() {
   if (callState.value) endCall('ended')
+  closePhotoCamera()
   clearSelectedAttachments()
   attachmentPickerOpen.value = false
   chatBackSwipe = null
@@ -1784,7 +1791,6 @@ function toggleAttachmentPicker() {
 function chooseAttachmentSource(source) {
   attachmentPickerOpen.value = false
   const inputs = {
-    camera: cameraFileInput,
     media: mediaFileInput,
     files: generalFileInput,
   }
@@ -1793,8 +1799,11 @@ function chooseAttachmentSource(source) {
 
 function handleAttachmentSelection(event) {
   const input = event.target
-  const files = Array.from(input.files || [])
+  queueSelectedAttachments(Array.from(input.files || []))
   input.value = ''
+}
+
+function queueSelectedAttachments(files) {
   if (!files.length) return
 
   if (selectedAttachments.value.length + files.length > MAX_MESSAGE_ATTACHMENTS) {
@@ -1823,6 +1832,84 @@ function handleAttachmentSelection(event) {
   ]
   scheduleOnOnline.value = false
   chatError.value = ''
+}
+
+async function openPhotoCamera() {
+  attachmentPickerOpen.value = false
+  if (photoCameraPending.value || photoCameraOpen.value) return
+  const conversationId = activeConversation.value?.id
+  if (!conversationId) return
+  if (!navigator.mediaDevices?.getUserMedia) {
+    chatError.value = 'Camera capture is not supported in this browser.'
+    return
+  }
+
+  photoCameraConversationId = conversationId
+  photoCameraPending.value = true
+  cameraReady.value = false
+  chatError.value = ''
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    })
+    if (
+      activeConversation.value?.id !== conversationId
+      || photoCameraConversationId !== conversationId
+    ) {
+      stream.getTracks().forEach(track => track.stop())
+      return
+    }
+
+    photoCameraStream = stream
+    photoCameraOpen.value = true
+    await nextTick()
+    if (!cameraPreview.value) throw new Error('Camera preview could not be opened.')
+    cameraPreview.value.srcObject = stream
+    await cameraPreview.value.play()
+  } catch (error) {
+    closePhotoCamera()
+    chatError.value = `Couldn't open the camera: ${error.message}`
+  } finally {
+    photoCameraPending.value = false
+  }
+}
+
+function closePhotoCamera() {
+  photoCameraOpen.value = false
+  cameraReady.value = false
+  photoCameraConversationId = null
+  if (cameraPreview.value) cameraPreview.value.srcObject = null
+  photoCameraStream?.getTracks().forEach(track => track.stop())
+  photoCameraStream = null
+}
+
+async function capturePhoto() {
+  const video = cameraPreview.value
+  if (!video?.videoWidth || !video.videoHeight) {
+    chatError.value = 'The camera is still starting. Try again in a moment.'
+    return
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = video.videoWidth
+  canvas.height = video.videoHeight
+  const context = canvas.getContext('2d')
+  if (!context) {
+    chatError.value = 'This browser could not capture the photo.'
+    return
+  }
+  context.drawImage(video, 0, 0, canvas.width, canvas.height)
+
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+  if (!blob) {
+    chatError.value = 'The photo could not be captured. Try again.'
+    return
+  }
+
+  const photo = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' })
+  closePhotoCamera()
+  queueSelectedAttachments([photo])
 }
 
 function removeSelectedAttachment(attachmentId) {
@@ -1989,6 +2076,9 @@ const activePresenceLabel = computed(() => {
 
 watch(activeConversation, (conversation) => {
   if (callState.value) endCall('ended')
+  if (photoCameraConversationId && conversation?.id !== photoCameraConversationId) {
+    closePhotoCamera()
+  }
   if (recordingConversationId && conversation?.id !== recordingConversationId) {
     cancelAudioRecording()
   }
@@ -2027,6 +2117,7 @@ onBeforeUnmount(() => {
   endCall('ended')
   stopRingtone()
   cancelAudioRecording()
+  closePhotoCamera()
   clearSelectedAttachments()
   clearTimeout(userSearchTimer)
   closeSocket()
@@ -2653,7 +2744,7 @@ function clearSearchHistory() {
               aria-label="Add photos, videos, or files"
               aria-haspopup="menu"
               :aria-expanded="attachmentPickerOpen"
-              :disabled="editingMessageId || audioRecording || audioRecordingPending || sendingMessage"
+              :disabled="editingMessageId || audioRecording || audioRecordingPending || sendingMessage || photoCameraPending"
               @click="toggleAttachmentPicker"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2662,11 +2753,10 @@ function clearSearchHistory() {
               </svg>
             </button>
             <div v-if="attachmentPickerOpen" class="attachment-picker-panel" role="menu" aria-label="Add an attachment">
-              <button type="button" role="menuitem" @click="chooseAttachmentSource('camera')">Take a photo</button>
+              <button type="button" role="menuitem" @click="openPhotoCamera">Take a photo</button>
               <button type="button" role="menuitem" @click="chooseAttachmentSource('media')">Photos &amp; videos</button>
               <button type="button" role="menuitem" @click="chooseAttachmentSource('files')">Browse files</button>
             </div>
-            <input ref="cameraFileInput" class="attachment-input" type="file" accept="image/*" capture="environment" @change="handleAttachmentSelection" />
             <input ref="mediaFileInput" class="attachment-input" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" multiple @change="handleAttachmentSelection" />
             <input ref="generalFileInput" class="attachment-input" type="file" multiple @change="handleAttachmentSelection" />
           </div>
@@ -2781,6 +2871,29 @@ function clearSearchHistory() {
           >{{ callCameraOff ? 'Camera on' : 'Camera off' }}</button>
         </div>
       </div>
+    </div>
+
+    <div v-if="photoCameraOpen" class="modal-backdrop camera-capture-backdrop" @click.self="closePhotoCamera">
+      <section
+        class="modal-card camera-capture-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="camera-capture-title"
+      >
+        <h2 id="camera-capture-title">Take a photo</h2>
+        <video
+          ref="cameraPreview"
+          class="camera-capture-video"
+          autoplay
+          muted
+          playsinline
+          @loadedmetadata="cameraReady = true"
+        ></video>
+        <div class="modal-actions">
+          <button type="button" class="secondary-button" @click="closePhotoCamera">Cancel</button>
+          <button type="button" class="primary" :disabled="!cameraReady" @click="capturePhoto">Take photo</button>
+        </div>
+      </section>
     </div>
 
     <div v-if="profileDialogOpen" class="modal-backdrop" @click.self="closeProfileDialog">
