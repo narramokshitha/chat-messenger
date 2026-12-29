@@ -1633,9 +1633,15 @@ async function sendMessage() {
 }
 
 async function sendMessageWithAttachments(conversationId, content, replyId) {
-  const attachmentsBeingSent = selectedAttachments.value
+  const attachmentsBeingSent = [...selectedAttachments.value]
+  const originalText = messageText.value
+  const shouldClearDraft = activeConversation.value?.id === conversationId
+    && originalText.trim() === content
+  if (shouldClearDraft) messageText.value = ''
+
   sendingMessage.value = true
   chatError.value = ''
+  let sendAccepted = false
   try {
     const formData = new FormData()
     formData.set('content', content)
@@ -1648,19 +1654,29 @@ async function sendMessageWithAttachments(conversationId, content, replyId) {
       method: 'POST',
       body: formData,
     })
+    sendAccepted = true
     recordConversationActivity(message)
     if (activeConversation.value?.id === conversationId) {
       if (!messages.value.some(existing => existing.id === message.id)) {
         messages.value.push(message)
       }
-      if (messageText.value.trim() === content) messageText.value = ''
       if (replyingTo.value?.id === replyId) replyingTo.value = null
       clearSelectedAttachments()
       await scrollToBottom()
       await markConversationRead(conversationId)
     }
   } catch (error) {
-    chatError.value = `Couldn't send attachments: ${error.message}`
+    if (
+      !sendAccepted
+      && shouldClearDraft
+      && activeConversation.value?.id === conversationId
+      && !messageText.value
+    ) {
+      messageText.value = originalText
+    }
+    chatError.value = sendAccepted
+      ? `Attachment sent, but couldn't refresh the conversation: ${error.message}`
+      : `Couldn't send attachments: ${error.message}`
   } finally {
     sendingMessage.value = false
   }
@@ -1891,9 +1907,11 @@ async function capturePhoto() {
     return
   }
 
+  const maxDimension = 1920
+  const scale = Math.min(1, maxDimension / Math.max(video.videoWidth, video.videoHeight))
   const canvas = document.createElement('canvas')
-  canvas.width = video.videoWidth
-  canvas.height = video.videoHeight
+  canvas.width = Math.round(video.videoWidth * scale)
+  canvas.height = Math.round(video.videoHeight * scale)
   const context = canvas.getContext('2d')
   if (!context) {
     chatError.value = 'This browser could not capture the photo.'
@@ -1901,7 +1919,7 @@ async function capturePhoto() {
   }
   context.drawImage(video, 0, 0, canvas.width, canvas.height)
 
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82))
   if (!blob) {
     chatError.value = 'The photo could not be captured. Try again.'
     return
