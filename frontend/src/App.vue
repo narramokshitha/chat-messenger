@@ -2737,29 +2737,6 @@ function clearSearchHistory() {
               <span aria-label="Cancel scheduled message">×</span>
             </button>
           </div>
-          <div class="composer-attachment">
-            <button
-              type="button"
-              class="attachment-toggle"
-              aria-label="Add photos, videos, or files"
-              aria-haspopup="menu"
-              :aria-expanded="attachmentPickerOpen"
-              :disabled="editingMessageId || audioRecording || audioRecordingPending || sendingMessage || photoCameraPending"
-              @click="toggleAttachmentPicker"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
-                <circle cx="12" cy="13" r="3.5" />
-              </svg>
-            </button>
-            <div v-if="attachmentPickerOpen" class="attachment-picker-panel" role="menu" aria-label="Add an attachment">
-              <button type="button" role="menuitem" @click="openPhotoCamera">Take a photo</button>
-              <button type="button" role="menuitem" @click="chooseAttachmentSource('media')">Photos &amp; videos</button>
-              <button type="button" role="menuitem" @click="chooseAttachmentSource('files')">Browse files</button>
-            </div>
-            <input ref="mediaFileInput" class="attachment-input" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" multiple @change="handleAttachmentSelection" />
-            <input ref="generalFileInput" class="attachment-input" type="file" multiple @change="handleAttachmentSelection" />
-          </div>
           <div v-if="selectedAttachments.length" class="selected-attachments" aria-label="Attachments to send">
             <div v-for="attachment in selectedAttachments" :key="attachment.id" class="selected-attachment">
               <img
@@ -2784,48 +2761,73 @@ function clearSearchHistory() {
               >×</button>
             </div>
           </div>
-          <textarea
-            ref="composerInput"
-            v-model="messageText"
-            rows="1"
-            :placeholder="editingMessageId ? 'Edit your message' : replyingTo ? 'Write a reply' : 'Write a message'"
-            autocomplete="off"
-            :disabled="audioRecording || audioRecordingPending"
-            @input="handleComposerInput"
-            @keydown="handleComposerKeydown"
-          ></textarea>
-          <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'" @pointerdown.prevent>{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
-          <button
-            type="button"
-            class="schedule-send-button"
-            :class="{ active: scheduleOnOnline }"
-            :disabled="editingMessageId || selectedAttachments.length || sendingMessage || audioRecording || audioRecordingPending || !activePresence || activePresence.is_online"
-            :aria-label="scheduleOnOnline ? 'Cancel send when online' : 'Schedule message until recipient is online'"
-            :title="scheduleOnOnline ? 'Send when online is enabled' : 'Send when recipient is online'"
-            @click="scheduleOnOnline = !scheduleOnOnline"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="8.5" />
-              <path d="M12 7.5v5l3.2 2" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="audio-record-button"
-            :class="{ recording: audioRecording }"
-            :disabled="sendingMessage || audioRecordingPending || selectedAttachments.length"
-            :aria-label="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
-            :title="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
-            @click="toggleAudioRecording"
-          >
-            <svg v-if="audioRecording" viewBox="0 0 24 24" aria-hidden="true">
-              <rect class="audio-stop-icon" x="7" y="7" width="10" height="10" rx="1" />
-            </svg>
-            <svg v-else viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="9" y="2" width="6" height="12" rx="3" />
-              <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" />
-            </svg>
-          </button>
+          <div class="composer-main">
+            <div class="composer-attachment">
+              <button
+                type="button"
+                class="attachment-toggle"
+                aria-label="Add photos, videos, or files"
+                aria-haspopup="menu"
+                :aria-expanded="attachmentPickerOpen"
+                :disabled="editingMessageId || audioRecording || audioRecordingPending || sendingMessage || photoCameraPending"
+                @click="toggleAttachmentPicker"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
+                  <circle cx="12" cy="13" r="3.5" />
+                </svg>
+              </button>
+              <div v-if="attachmentPickerOpen" class="attachment-picker-panel" role="menu" aria-label="Add an attachment">
+                <button type="button" role="menuitem" @click="openPhotoCamera">Take a photo</button>
+                <button type="button" role="menuitem" @click="chooseAttachmentSource('media')">Photos &amp; videos</button>
+                <button type="button" role="menuitem" @click="chooseAttachmentSource('files')">Browse files</button>
+              </div>
+              <input ref="mediaFileInput" class="attachment-input" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" multiple @change="handleAttachmentSelection" />
+              <input ref="generalFileInput" class="attachment-input" type="file" multiple @change="handleAttachmentSelection" />
+            </div>
+            <textarea
+              ref="composerInput"
+              v-model="messageText"
+              rows="1"
+              aria-label="Message"
+              autocomplete="off"
+              :disabled="audioRecording || audioRecordingPending"
+              @input="handleComposerInput"
+              @keydown="handleComposerKeydown"
+            ></textarea>
+            <button type="submit" :disabled="sendingMessage || audioRecording || audioRecordingPending" :aria-label="editingMessageId ? 'Save message' : 'Send message'" @pointerdown.prevent>{{ sendingMessage ? '…' : editingMessageId ? '✓' : '➤' }}</button>
+            <button
+              type="button"
+              class="schedule-send-button"
+              :class="{ active: scheduleOnOnline }"
+              :disabled="editingMessageId || selectedAttachments.length || sendingMessage || audioRecording || audioRecordingPending || !activePresence || activePresence.is_online"
+              :aria-label="scheduleOnOnline ? 'Cancel send when online' : 'Schedule message until recipient is online'"
+              :title="scheduleOnOnline ? 'Send when online is enabled' : 'Send when recipient is online'"
+              @click="scheduleOnOnline = !scheduleOnOnline"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.5" />
+                <path d="M12 7.5v5l3.2 2" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="audio-record-button"
+              :class="{ recording: audioRecording }"
+              :disabled="sendingMessage || audioRecordingPending || selectedAttachments.length"
+              :aria-label="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
+              :title="audioRecording ? 'Stop and send voice message' : 'Record voice message'"
+              @click="toggleAudioRecording"
+            >
+              <svg v-if="audioRecording" viewBox="0 0 24 24" aria-hidden="true">
+                <rect class="audio-stop-icon" x="7" y="7" width="10" height="10" rx="1" />
+              </svg>
+              <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" />
+              </svg>
+            </button>
+          </div>
         </form>
       </section>
     </section>
